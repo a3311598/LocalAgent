@@ -3407,6 +3407,7 @@ class SkillEvolver:
             self.tools.tools[tool_name]["learned"] = True
             self.tools.tools[tool_name]["cache_ttl"] = spec.get("cache_ttl", 600)
             self.tools.tools[tool_name]["param_kind"] = spec.get("param_kind")
+            self.tools.tools[tool_name]["keywords"] = spec.get("keywords") or []
             added += 1
         return added
 

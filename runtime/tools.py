@@ -87,6 +87,28 @@ class ToolRegistry:
         self._reg("disable_agent", "停用已登记的 Agent（需审批）", ["agent_id"], True, self._disable_agent, "agent")
         self._reg("dispatch_agent", "调用本机 Agent 执行任务并返回结果（需审批）", ["agent_id", "task"], True,
                   self._dispatch_agent, "agent")
+        self._reg("open_artifact", "打开本运行时自生成的产物文件（如网页小游戏，需审批）", ["path"], True,
+                  self._open_artifact)
+
+    def _open_artifact(self, args):
+        import subprocess
+        import sys
+        p = _safe_path(str(args.get("path") or ""))
+        if not os.path.isfile(p):
+            raise ToolError("文件不存在：%s" % p)
+        if sys.platform == "darwin":
+            cmd = ["/usr/bin/open", p]
+        elif os.name == "nt":
+            cmd = ["cmd", "/c", "start", "", p]
+        else:
+            cmd = ["xdg-open", p]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        except Exception as e:
+            raise ToolError("打开失败：%s" % e)
+        if res.returncode != 0:
+            raise ToolError("打开失败：%s" % ((res.stderr or res.stdout or "").strip() or res.returncode))
+        return {"ok": True, "opened": True, "path": p}
 
     def specs(self) -> List[Dict[str, Any]]:
         return [

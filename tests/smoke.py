@@ -223,6 +223,50 @@ def main():
     check("对话续问：沿用上一轮天气技能换城市",
           "【北京天气】" in (r.get("reply") or "") and (r.get("decision") or {}).get("source") == "context",
           "tool=%s src=%s" % ((r.get("decision") or {}).get("tool"), (r.get("decision") or {}).get("source")))
+    r = api("/v1/chat", "POST", {"message": "它现在怎么样", "session_id": sess})
+    check("指代消解：「它」按上文解析为北京并沿用天气技能",
+          "【北京天气】" in (r.get("reply") or ""),
+          "src=%s | %s" % ((r.get("decision") or {}).get("source"), (r.get("reply") or "").splitlines()[0] if r.get("reply") else ""))
+
+    # ---------- 幻觉抑制：canned 模板答不了的真实问题，如实承认而不是答非所问 ----------
+    settings_bak = api("/v1/settings")
+    api("/v1/settings", "POST", {"web_search_enabled": False, "auto_learn_skills": False})
+    sess2 = api("/v1/sessions", "POST", {"title": "冒烟-幻觉抑制"})["id"]
+    r = api("/v1/chat", "POST", {"message": "紫色的量子猫为什么喜欢星期八", "session_id": sess2})
+    check("幻觉抑制：模型没学过的问题如实承认答不准（source=honest）",
+          "答不准" in (r.get("reply") or "") and "不想编造答案" in (r.get("reply") or "")
+          and (r.get("decision") or {}).get("source") == "honest",
+          "src=%s | %s" % ((r.get("decision") or {}).get("source"), (r.get("reply") or "").splitlines()[0] if r.get("reply") else ""))
+    r = api("/v1/chat", "POST", {"message": "你好", "session_id": sess2})
+    check("寒暄不受护栏影响：正常模板回复",
+          "你好" in (r.get("reply") or "") and (r.get("decision") or {}).get("source") != "honest",
+          (r.get("reply") or "")[:40])
+    api("/v1/settings", "POST", {"web_search_enabled": settings_bak.get("web_search_enabled"),
+                                 "auto_learn_skills": settings_bak.get("auto_learn_skills")})
+
+    # ---------- 上下文产物续聊：生成 → 问进度 → 说「打开一下游戏」直接打开产物 ----------
+    sess3 = api("/v1/sessions", "POST", {"title": "冒烟-产物续聊"})["id"]
+    r = api("/v1/chat", "POST", {"message": "不要一直问我，直接帮我生成一个贪吃蛇网页小游戏", "session_id": sess3})
+    check("「不要问我」生效：RSI 跳过逐项追问直接进入审批",
+          r.get("status") in ("pending_approval", "auto_approved")
+          and (r.get("decision") or {}).get("source") == "rsi",
+          "status=%s src=%s" % (r.get("status"), (r.get("decision") or {}).get("source")))
+    if r.get("approval"):
+        api("/v1/approvals/" + r["approval"]["id"] + "/decide", "POST", {"approved": True})
+        time.sleep(1.5)
+    r = api("/v1/chat", "POST", {"message": "好了没有", "session_id": sess3})
+    check("产物进度续聊：「好了没有」汇报刚生成的产物而非乱猜",
+          "已经生成好了" in (r.get("reply") or "") and "贪吃蛇" in (r.get("reply") or ""),
+          (r.get("reply") or "").splitlines()[0] if r.get("reply") else "")
+    r = api("/v1/chat", "POST", {"message": "好了没有，好了打开一下游戏", "session_id": sess3})
+    check("产物打开续聊：「打开一下游戏」直接命中产物文件（不再扫 /Applications）",
+          r.get("status") in ("pending_approval", "auto_approved")
+          and (r.get("decision") or {}).get("tool") == "open_artifact"
+          and (r.get("decision") or {}).get("source") == "context_artifact",
+          "status=%s tool=%s" % (r.get("status"), (r.get("decision") or {}).get("tool")))
+    if r.get("approval"):
+        api("/v1/approvals/" + r["approval"]["id"] + "/decide", "POST", {"approved": False})
+
 
     # ---------- 新技能族：计算（含等差数列/续算/残缺算式澄清）、目录统计、开放域问答与解释 ----------
     r = api("/v1/chat", "POST", {"message": "算一下 1+2+3+...+100", "session_id": sess})

@@ -13,7 +13,8 @@ import time
 from typing import Any, Dict, List, Optional
 
 from .approval import ApprovalManager
-from .inference import InferenceEngine
+from .context import SessionContextStore
+from .inference import InferenceEngine, _TEMPLATE_RULES
 from .sessions import SessionStore
 from .settings import Settings
 from .tools import ToolRegistry
@@ -56,6 +57,7 @@ class AgentLoop:
         self.bus = bus or EventBus()
         self.settings = settings or Settings()
         self.evolver = None  # 由 Runtime 注入 SkillEvolver（纯代码自进化）
+        self.sctx = SessionContextStore()  # 会话上下文记忆（实体/产物/不要问我开关）
         self.approvals = ApprovalManager(self._after_approval, self.bus)
 
     def maybe_auto_approve(self, ap: Dict[str, Any], tool_name: str) -> Optional[Dict[str, Any]]:
@@ -116,6 +118,7 @@ class AgentLoop:
             self.sessions.clear(sid)
             if self.evolver is not None:
                 self.evolver.clear_pending(sid)
+            self.sctx.clear(sid)
             self.bus.publish("session_cleared", {"session_id": sid})
             # 清空后不再把确认语写回会话，保证上下文真正为空；确认语只在本次响应里返回
             return {"status": "ok", "session_id": sid, "reply": "当前会话上下文已清空，可以重新开始。",
@@ -132,6 +135,15 @@ class AgentLoop:
             self.bus.publish("message", {"session_id": sid, "message": msg})
             decision = {"intent": "system", "tool": "none", "template": "none", "source": "compress"}
             return {"status": "ok", "session_id": sid, "reply": msg["content"], "message": msg, "decision": decision}
+
+        # 会话级「不要一直问我」开关：说一次即对本会话生效（生成类任务改用内置默认值直接做）
+        if SessionContextStore.detect_no_ask(user_text):
+            self.sctx.set_no_ask(sid, True)
+            if re.fullmatch(r"(?:好|好的|请)?[^，。！？\n]{1,18}", user_text):
+                return self._assistant_wrap(sid,
+                    "好的，之后生成类任务我会用内置默认配置直接做，不再逐项追问；"
+                    "涉及打开文件等关键动作仍会走审批确认。",
+                    {"intent": "chat", "tool": "none", "template": "none", "source": "no_ask"})
 
         refresh = any(k in user_text for k in ("刷新", "重新查", "重查", "最新数据"))
 
@@ -181,6 +193,45 @@ class AgentLoop:
                 return self._assistant_wrap(sid, rsi_r.get("reply") or "",
                                            rsi_r.get("decision") or {"intent": "tool", "tool": "rsi_build",
                                                                      "template": "none", "source": "rsi"})
+
+        # 0.7) 产物续聊：刚生成的产物说「打开一下游戏 / 运行那个贪吃蛇」直接打开产物文件，
+        #      不再当成本机应用去扫描；「好了没有」汇报产物状态
+        art = self.sctx.artifact_open(sid, user_text)
+        if art is not None and art.get("main") and os.path.isfile(str(art["main"])):
+            decision = {"intent": "tool", "tool": "open_artifact", "template": "none",
+                        "source": "context_artifact"}
+            self.bus.publish("decision", {"session_id": sid, "decision": decision})
+            args = {"path": art["main"], "name": art.get("name") or ""}
+            ap = self.approvals.create(
+                "open_artifact", args, sid,
+                "即将打开最近生成的产物「%s」：\n%s" % (art.get("name") or "产物", art["main"]),
+                {"session_id": sid, "user_text": user_text, "decision": decision,
+                 "slots": args, "args": args, "tool": "open_artifact", "prefix": ""},
+            )
+            decided = self.maybe_auto_approve(ap, "open_artifact")
+            if decided:
+                return {"status": "auto_approved", "session_id": sid,
+                        "approval": decided, "decision": decision, "args": args}
+            return {"status": "pending_approval", "session_id": sid,
+                    "approval": ap, "decision": decision, "args": args}
+        art_s = self.sctx.artifact_status(sid, user_text)
+        if art_s is not None and not art:
+            names = "、".join(os.path.basename(f) for f in art_s.get("files") or []) or "（空）"
+            reply = ("已经生成好了：%s（%s），共 %d 个文件（%s），保存在 %s。\n"
+                     "说「打开一下%s」即可用系统默认程序打开（会先走审批确认）。"
+                     ) % (art_s.get("name") or "产物", art_s.get("kind") or "",
+                          len(art_s.get("files") or []), names, art_s.get("dir"),
+                          os.path.splitext(os.path.basename(art_s.get("main") or "产物"))[0])
+            return self._assistant_wrap(sid, reply,
+                                        {"intent": "chat", "tool": "none", "template": "none",
+                                         "source": "context_artifact"})
+
+        # 0.8) 指代消解：把「它 / 那个 / 刚才查的」按最近实体改写后再决策；解析不了保持原句，不猜
+        ctx_note = ""
+        rw = self.sctx.resolve_pronoun(sid, user_text)
+        if rw is not None:
+            ctx_note = "（已按上文把代词解析为「%s」）" % rw["value"]
+            user_text = rw["text"]
 
         learn_prefix = re.match(r"^\s*(?:请|帮我|帮忙)?\s*(?:学习|学会|教我)(?:一下|一个|一项|新技能)?\s*[:：]?\s*(.+)$", user_text)
 
@@ -285,6 +336,12 @@ class AgentLoop:
 
         if use_tool and self.tools.get(tool_name):
             spec = self.tools.get(tool_name)
+            # 弱工具护栏：问句里完全不含该工具领域关键词（如天气词/算式词/文件词）时，
+            # 不把模型低相关度的工具选择强行执行（防幻觉），转诚实回复
+            if (decision.get("source") in ("model", "fallback")
+                    and self._weak_tool_question(tool_name, user_text, spec)):
+                decision.update({"intent": "chat", "tool": "none", "template": "unknown", "source": "honest"})
+                return self._assistant_wrap(sid, self._honest_reply(sid, user_text), decision)
             known = self.tools.agents.list()
             if spec.get("learned") and self.evolver is not None:
                 if follow_args is not None:
@@ -342,7 +399,8 @@ class AgentLoop:
                                                      "intent": "tool", "tool": tool_name})
                 learn_summary = ""
             ctx = {"session_id": sid, "user_text": user_text, "decision": decision,
-                   "slots": slots, "args": args, "tool": tool_name, "prefix": learn_summary}
+                   "slots": slots, "args": args, "tool": tool_name,
+                   "prefix": ((ctx_note + "\n") if ctx_note else "") + learn_summary}
             if spec["requires_approval"]:
                 ap = self.approvals.create(
                     tool_name, args, sid,
@@ -358,7 +416,94 @@ class AgentLoop:
             return self._execute_and_reply(ctx)
 
         reply = self.inference.render_chat(decision["template"], {"agent_count": len(self.tools.agents.list())})
+        reply, decision = self._honest_chat_guard(sid, user_text, decision, reply)
+        if ctx_note and decision.get("source") != "honest":
+            reply = ctx_note + "\n" + reply
         return self._assistant_wrap(sid, reply, decision)
+
+    # —— 幻觉抑制：canned 聊天模板不覆盖的真实问题，如实承认答不准，不编造 ——
+    _CANNED_TEMPLATES = frozenset({"greeting", "identity", "capability", "thanks", "bye", "help",
+                                   "smalltalk", "unknown"})
+    _QUESTIONISH_RE = re.compile(
+        r"[？?]\s*$|什么|为什么|怎么会|怎么才能|怎么样|如何|意思|区别|原理|"
+        r"能不能|可不可以|会不会|值得|还是|吗[？?。!！]?$")
+    # 内置工具的领域关键词（用于弱工具护栏判定）
+    _TOOL_DOMAIN_KW = {
+        "get_time": ("几点", "时间", "日期", "几号", "现在", "今天", "明天", "什么时候"),
+        "calculator": ("算", "计算", "等于", "加", "减", "乘", "除", "+", "-", "*", "/"),
+        "list_dir": ("列", "目录", "文件夹", "文件", "ls", "路径"),
+        "read_file": ("读", "文件", "内容", "read"),
+        "system_info": ("系统", "运行状态", "信息", "内存", "磁盘", "版本", "环境", "本机", "配置"),
+        "system_health": ("健康", "体检", "卡不卡", "cpu", "内存压力", "swap", "磁盘", "电池"),
+        "echo": ("重复", "回显", "复述", "echo"),
+        "discover_agents": ("扫描", "发现", "查找本机", "detect", "agent"),
+        "list_agents": ("agent", "列表"),
+        "enable_agent": ("agent", "启用", "启动", "激活"),
+        "disable_agent": ("agent", "停用", "禁用", "关闭"),
+        "dispatch_agent": ("agent", "派发", "交给", "委派", "调用", "执行"),
+        "open_artifact": ("游戏", "网页", "页面", "插件", "脚本", "产物", "打开"),
+        "rsi_build": ("开发", "生成", "写一个", "创建", "做个", "做一个"),
+        "rsi_state": ("rsi", "元层", "代次"),
+    }
+
+    def _honest_reply(self, sid: str, user_text: str) -> str:
+        """如实承认当前答不准，并给出可行路径；同时记下主题供后续指代。"""
+        topic = None
+        if self.evolver is not None:
+            try:
+                topic = self.evolver._extract_topic(user_text)
+            except Exception:
+                topic = None
+        if topic and 2 <= len(topic) <= 30:
+            self.sctx.record(sid, "topic", topic)
+        web_on = self.settings.get().get("web_search_enabled", True)
+        tail = "" if web_on else "当前联网检索已在设置中关闭。"
+        return ("这个问题我目前答不准，我不想编造答案：本地小模型只做意图/工具决策，没有开放式生成能力。%s\n"
+                "可以：\n"
+                "· 直接教我：学习「主题」：问题 => 答案（学会后重启也保留）\n"
+                "· 在「设置 → 学习与缓存」开启联网检索，我会现场学习后再回答\n"
+                "· 或者换个更具体的说法，我看看现有工具能不能做") % tail
+
+    def _tool_domain_keywords(self, tool_name: str, spec: Dict[str, Any]) -> List[str]:
+        kws = list(self._TOOL_DOMAIN_KW.get(tool_name) or [])
+        if spec.get("learned"):
+            kws += [str(k) for k in (spec.get("keywords") or [])]
+        return [k.lower() for k in kws]
+
+    def _weak_tool_question(self, tool_name: str, user_text: str, spec: Dict[str, Any]) -> bool:
+        """问句但完全不含目标工具领域关键词 → 视为模型误选工具，不强行执行。"""
+        if not (self._QUESTIONISH_RE.search(user_text or "") and len(user_text or "") >= 5):
+            return False
+        kws = self._tool_domain_keywords(tool_name, spec)
+        if not kws:
+            # 已学技能却拿不到领域关键词：视为无领域证据，按弱工具处理；未知工具不拦
+            return bool(spec.get("learned"))
+        low = (user_text or "").lower()
+        if any(k in low for k in kws):
+            return False
+        # 带运算符/运算词的数字输入不拦（可能只是问法特殊）
+        if tool_name == "calculator" and re.search(r"\d", user_text) \
+                and re.search(r"[+\-*/%×÷=]|乘|除|加|减|次方", user_text):
+            return False
+        return True
+
+    def _honest_chat_guard(self, sid: str, user_text: str, decision: Dict[str, Any],
+                           reply: str) -> tuple:
+        tpl = decision.get("template")
+        if decision.get("intent") != "chat" or tpl not in self._CANNED_TEMPLATES:
+            return reply, decision
+        if decision.get("source") == "fallback":
+            # 关键词明确命中的寒暄/身份/帮助类，模板回复是准确的
+            return reply, decision
+        low = (user_text or "").lower()
+        kw_hit = any(kw in low for _t, kws in _TEMPLATE_RULES for kw in kws)
+        questionish = bool(self._QUESTIONISH_RE.search(user_text or "")) and len(user_text or "") >= 5
+        if not (questionish and not kw_hit):
+            return reply, decision
+        reply = self._honest_reply(sid, user_text)
+        decision = dict(decision)
+        decision["source"] = "honest"
+        return reply, decision
 
     def _learn_or_none(self, query_text: str, learn_text: str, sid: str):
         """执行现场学习闭环，返回 (tool_name or None, 前缀说明文本)。"""
@@ -581,6 +726,14 @@ class AgentLoop:
     def _execute_and_reply(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
         res = self.tools.execute(ctx["tool"], ctx["args"])
         self.bus.publish("tool_result", {"session_id": ctx["session_id"], "result": res})
+        if res.get("ok"):
+            # 真实执行成功：把参数实体与 RSI 产物记入会话上下文，供后续指代/续聊使用
+            try:
+                self.sctx.record_tool_args(ctx["session_id"], ctx["tool"], ctx["args"])
+                if ctx["tool"] == "rsi_build":
+                    self.sctx.record_artifact(ctx["session_id"], res.get("result"))
+            except Exception:
+                pass
         reply = self._format_tool_reply(ctx["tool"], ctx["args"], res)
         if ctx.get("prefix"):
             reply = ctx["prefix"] + reply
@@ -609,7 +762,8 @@ class AgentLoop:
             err = res.get("error") or ""
             spec0 = self.tools.get(tool) or {}
             # 已学技能给出的「没找到/没识别到」属于正常业务提示，直接如实回复，不包装成工具故障
-            if spec0.get("learned") and err.startswith(("没有找到", "本机没有找到", "本机未找到", "未找到", "没识别到")):
+            if spec0.get("learned") and err.startswith(("没有找到", "本机没有找到", "本机未找到", "未找到", "没识别到",
+                                                        "联网检索已在设置中关闭", "本地资料未找到")):
                 return err
             return "工具执行失败（%s）：%s" % (tool, err)
         r = res["result"]

@@ -358,7 +358,9 @@ class RecursiveSelfImprover:
                     f.write(str(content))
                 written.append(fp)
             return {"ok": True, "dir": d, "files": written, "count": len(written),
-                    "kind": args.get("kind") or "本地产物"}
+                    "kind": args.get("kind") or "本地产物",
+                    "name": args.get("name") or args.get("kind") or "本地产物",
+                    "entry": args.get("entry")}
 
         self.tools._reg("rsi_build", "RSI 自合成产物：在审批通过后写入本地文件",
                         ["dir", "files", "kind"], True, _write_artifacts, category="rsi")
@@ -373,6 +375,21 @@ class RecursiveSelfImprover:
         needed = (["ext_type", "name", "feature"] if domain == "chrome_ext"
                   else ["name", "feature"])
         return [k for k in needed if not slots.get(k)]
+
+    # 「不要一直问我」时的兜底默认值（纯代码内置，不联网猜测）
+    _DEFAULT_FEATURES = {
+        "chrome_ext": ("我的Chrome插件", "工具栏弹出面板：展示名称与说明，提供一个可直接点击的基础交互按钮"),
+        "html_page": ("我的网页", "单文件网页：浏览器直接打开即可使用，界面简洁、带基本交互与使用说明"),
+        "py_script": ("我的脚本", "单文件脚本：命令行直接运行并输出结果"),
+    }
+
+    @classmethod
+    def _apply_defaults(cls, domain: str, slots: Dict[str, Any]) -> None:
+        name, feature = cls._DEFAULT_FEATURES.get(domain, ("我的产物", "按最常见的用法实现基础功能"))
+        slots.setdefault("name", name)
+        slots.setdefault("feature", feature)
+        if domain == "chrome_ext":
+            slots.setdefault("ext_type", "popup_tool")
 
     def _ask_slot(self, sid: str, slot: str, slots: Dict[str, Any]) -> Dict[str, Any]:
         question, options = SLOT_QUESTIONS[slot]
@@ -392,10 +409,40 @@ class RecursiveSelfImprover:
             slots = TaskAnalyzer.analyze(text)
             if slots is None:
                 return None
-            missing = self._missing_slots(slots["domain"], slots)
-            if missing:
+            return self._route_or_defaults(slots, sid, loop, text=text)
+
+    def _route_or_defaults(self, slots: Dict[str, Any], sid: Optional[str], loop=None,
+                           text: str = "") -> Dict[str, Any]:
+        """缺槽位时：会话开了「不要问我」→ 用内置默认值直接合成；否则逐项追问。"""
+        domain = slots["domain"]
+        missing = self._missing_slots(domain, slots)
+        if missing:
+            no_ask = bool(loop is not None and getattr(loop, "sctx", None)
+                          and sid and loop.sctx.no_ask(sid))
+            if no_ask:
+                self._apply_defaults(domain, slots)
+                cand = self._name_from_text(text)
+                if cand:
+                    slots["name"] = cand
+            else:
                 return self._ask_slot(sid or "", missing[0], slots)
-            return self._synthesize(slots, sid, loop)
+        return self._synthesize(slots, sid, loop)
+
+    @staticmethod
+    def _name_from_text(text: str) -> str:
+        """「不要一直问我，直接帮我生成一个贪吃蛇网页小游戏」→「贪吃蛇网页小游戏」。"""
+        t = str(text or "")
+        t = re.sub(r"不要[^，。,！!？?]{0,8}问[^，。,！!？?]*|别[^，。,！!？?]{0,6}问[^，。,！!？?]*"
+                   r"|不用(再)?问|少问(点)?|参考类似作品|参考别的|你看着办|看着办|自己决定", "，", t)
+        t = re.sub(r"直接(帮我|帮忙|做|生成|写|开发|创建|搞)?", "", t)
+        t = re.sub(r"(?:请|帮我|帮忙)", "", t)
+        t = t.strip(" ，,。.！!？?：:、")
+        t = re.sub(r"^(?:生成一个|开发一个|创建一个|写一个|做一个|搞一个|做个|写个|生成|开发|创建|做|写|搞|来一个)+", "", t)
+        t = re.sub(r"^(?:一个|一款|个|款)", "", t)
+        t = t.strip(" ，,。.！!？?：:、")
+        if 2 <= len(t) <= 16:
+            return t
+        return ""
 
     def _answer_pending(self, text: str, sid: str, loop=None) -> Dict[str, Any]:
         p = self.pending.get(sid)
@@ -409,6 +456,13 @@ class RecursiveSelfImprover:
                     "decision": {"intent": "chat", "tool": "none", "template": "none", "source": "rsi_cancel"}}
         slot = p["slot"]
         slots = dict(p["slots"])
+        # 会话内说过「不要问我」→ 不再逐项追问，缺的槽位用内置默认值直接合成
+        no_ask = bool(loop is not None and getattr(loop, "sctx", None)
+                      and (loop.sctx.no_ask(sid) or loop.sctx.detect_no_ask(text)))
+        if no_ask:
+            self.pending.pop(sid, None)
+            self._apply_defaults(slots["domain"], slots)
+            return self._synthesize(slots, sid, loop)
         options = SLOT_QUESTIONS[slot][1]
         if options:
             picked = None
@@ -506,7 +560,8 @@ class RecursiveSelfImprover:
              train_rep.get("status"), meta_rep.get("note", "保持"))
 
         # 3) 走统一审批队列执行文件写入
-        args = {"dir": target_dir, "files": out["files"], "kind": out["kind"]}
+        args = {"dir": target_dir, "files": out["files"], "kind": out["kind"],
+                "name": slots.get("name") or out["kind"], "entry": out.get("entry")}
         if loop is not None:
             ap = loop.approvals.create(
                 "rsi_build", args, sid,
@@ -517,8 +572,10 @@ class RecursiveSelfImprover:
             )
             decided = loop.maybe_auto_approve(ap, "rsi_build")
             if decided:
-                return {"status": "auto_approved", "session_id": sid, "approval": decided}
-            return {"status": "pending_approval", "session_id": sid, "approval": ap}
+                return {"status": "auto_approved", "session_id": sid, "approval": decided,
+                        "decision": {"intent": "tool", "tool": "rsi_build", "template": "none", "source": "rsi"}}
+            return {"status": "pending_approval", "session_id": sid, "approval": ap,
+                    "decision": {"intent": "tool", "tool": "rsi_build", "template": "none", "source": "rsi"}}
         return {"status": "ok", "session_id": sid, "reply": prefix + "需审批后写入。",
                 "decision": {"intent": "tool", "tool": "rsi_build", "template": "none", "source": "rsi"}}
 
