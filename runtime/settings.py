@@ -1,10 +1,10 @@
 """LocalAgent 运行时设置（持久化到 data/settings.json，Web/CLI 共享）。
 
-设置项：
-- auto_approve：自动审批总开关（默认关闭）
-- auto_approve_tools：普通工具（如列目录）自动批准
-- auto_approve_agents：外部 Agent 调用（dispatch_agent）自动批准
-- default_timeout：未单独指定 Agent 超时时使用的默认秒数（默认 120）
+设置分类参考本机常见 Agent 运行时（OpenClaw / Hermes / Codex / WorkBuddy）：
+- 界面与语言：language、theme、font_size、show_decision_tags、confirm_destructive
+- 审批与安全：auto_approve、auto_approve_tools、auto_approve_agents、default_timeout
+- 学习与缓存：auto_learn_skills、web_search_enabled、local_first_enabled、result_cache_enabled
+- Agent 与上下文：auto_discover_agents、auto_compact_threshold、max_file_read_chars
 """
 from __future__ import annotations
 
@@ -17,12 +17,41 @@ DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 
 DEFAULTS: Dict[str, Any] = {
+    # 界面与语言
+    "language": "zh",
+    "theme": "light",
+    "font_size": 14,
+    "show_decision_tags": True,
+    "confirm_destructive": True,
+    # 审批与安全
     "auto_approve": False,
     "auto_approve_tools": False,
     "auto_approve_agents": False,
     "default_timeout": 120,
+    # 学习与缓存
     "auto_learn_skills": True,
+    "web_search_enabled": True,
+    "local_first_enabled": True,
+    "result_cache_enabled": True,
+    # Agent 与上下文
+    "auto_discover_agents": True,
+    "auto_compact_threshold": 0,
+    "max_file_read_chars": 20000,
 }
+
+_BOOL_KEYS = (
+    "show_decision_tags", "confirm_destructive",
+    "auto_approve", "auto_approve_tools", "auto_approve_agents", "auto_learn_skills",
+    "web_search_enabled", "local_first_enabled", "result_cache_enabled",
+    "auto_discover_agents",
+)
+
+
+def _clamp_int(val: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        return min(hi, max(lo, int(val)))
+    except (ValueError, TypeError):
+        return default
 
 
 class Settings:
@@ -46,12 +75,14 @@ class Settings:
 
     @staticmethod
     def _sanitize(d: Dict[str, Any]) -> None:
-        for k in ("auto_approve", "auto_approve_tools", "auto_approve_agents", "auto_learn_skills"):
-            d[k] = bool(d.get(k))
-        try:
-            d["default_timeout"] = min(300, max(15, int(d.get("default_timeout") or 120)))
-        except (ValueError, TypeError):
-            d["default_timeout"] = 120
+        for k in _BOOL_KEYS:
+            d[k] = bool(d.get(k, DEFAULTS[k]))
+        d["language"] = d.get("language") if d.get("language") in ("zh", "en") else "zh"
+        d["theme"] = d.get("theme") if d.get("theme") in ("light", "dark") else "light"
+        d["font_size"] = _clamp_int(d.get("font_size"), 14, 12, 18)
+        d["default_timeout"] = _clamp_int(d.get("default_timeout"), 120, 15, 300)
+        d["auto_compact_threshold"] = _clamp_int(d.get("auto_compact_threshold"), 0, 0, 500)
+        d["max_file_read_chars"] = _clamp_int(d.get("max_file_read_chars"), 20000, 2000, 100000)
 
     def get(self) -> Dict[str, Any]:
         with self._lock:

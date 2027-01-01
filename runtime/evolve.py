@@ -323,6 +323,14 @@ def _op_find_file(query: str, limit: int = 3, budget_s: float = 2.0, max_files: 
     q = (query or "").strip().strip("\"'“”‘’「」『』")
     if not q:
         raise SkillExecError("没识别到要查找的文件名或关键词，例如「帮我找一下简历文件」")
+    # 澄清候选中用户直接选定了完整路径：精确命中该文件，不再重新按关键词猜测
+    if os.path.isabs(q) and os.path.isfile(q):
+        st = os.stat(q)
+        best = {"name": os.path.basename(q), "path": q, "dir": os.path.dirname(q), "score": 999.0,
+                "size": st.st_size, "size_h": _human_size(st.st_size),
+                "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))}
+        return {"query": q, "found": True, "best": best, "others": [], "others_text": "",
+                "count": 1, "scanned": 1, "searched": []}
     roots: List[str] = []
     for r in [BASE] + list(LOCAL_SEARCH_ROOTS):
         r = os.path.abspath(os.path.expanduser(r))
@@ -1169,6 +1177,9 @@ def _op_web_explain(a: Dict[str, Any], memory: Optional[Dict[str, Any]] = None) 
     if not sm["summary"] and not sm["points"]:
         raise SkillExecError("联网检索没有归纳出可用的答案")
     sm["engine"] = engine
+    # 带上实际取到的结果条目（来源标题/链接），验证与追溯时据此核对「确实取到了真实结果」
+    sm["results"] = [{"title": x.get("title") or "", "url": x.get("url") or "", "snippet": (x.get("snippet") or "")[:120]}
+                     for x in (res or [])[:6] if isinstance(x, dict)]
     return sm
 
 
@@ -1427,7 +1438,7 @@ def _kb_qa_blueprint() -> Dict[str, Any]:
                 ),
                 "extra": {"topic": "$kb.topic", "summary": "$kb.summary", "points": "$kb.points",
                           "source_title": "$kb.source_title", "source_url": "$kb.source_url", "origin": "$kb.origin",
-                          "engine": "$kb.engine", "options": "$kb.options"},
+                          "engine": "$kb.engine", "options": "$kb.options", "results": "$kb.results"},
             }},
         ],
         "verify": {"kind": "kb_distinct", "desc": "两个不同生活类问题都取到真实结果并归纳出不同摘要与来源（查询词未写死）"},
@@ -1467,7 +1478,8 @@ def _web_explain_blueprint() -> Dict[str, Any]:
                     "· 已归纳为最佳结果摘要并写入本地缓存（TTL 内再问不联网；说「刷新」可强制重新联网）。"
                 ),
                 "extra": {"topic": "$args.topic", "summary": "$ex.summary", "points": "$ex.points",
-                          "source_title": "$ex.source_title", "source_url": "$ex.source_url", "options": "$ex.options"},
+                          "source_title": "$ex.source_title", "source_url": "$ex.source_url", "options": "$ex.options",
+                          "results": "$ex.results"},
             }},
         ],
         "verify": {"kind": "web_distinct", "desc": "两个不同问题联网检索都取到真实结果并归纳出不同摘要（问题未写死）"},
@@ -1649,6 +1661,10 @@ class PipelineRunner:
         self.app_resolver = app_resolver
         self.app_opener = app_opener
         self.memory: Dict[str, Any] = memory if memory is not None else {}  # 会话短期记忆：上一轮计算的表达式/结果
+        self.settings = None  # 由 Runtime 注入，用于读取运行时开关
+
+    def _cfg(self) -> Dict[str, Any]:
+        return self.settings.get() if self.settings is not None else {}
 
     def run(self, steps: List[Dict[str, Any]], args: Dict[str, Any],
             cache_ttl: int = 600) -> Dict[str, Any]:
@@ -1702,8 +1718,19 @@ class PipelineRunner:
                 return self.http_cache[full_url][1]
             timeout = min(25, max(3, int(a.get("timeout") or 15)))
             req = urllib.request.Request(full_url, headers={"User-Agent": "LocalAgent-SkillRunner/1.0"})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                obj = json.loads(r.read().decode("utf-8"))
+            obj = None
+            last_err: Optional[Exception] = None
+            for attempt in range(2):  # 偶发握手/连接超时：重试一次，仍失败就给出可读的错误，不让异常裸奔导致整个请求断开
+                try:
+                    with urllib.request.urlopen(req, timeout=timeout) as r:
+                        obj = json.loads(r.read().decode("utf-8"))
+                    last_err = None
+                    break
+                except Exception as e:
+                    last_err = e
+                    time.sleep(0.6)
+            if last_err is not None:
+                raise SkillExecError("联网查询失败（%s）：%s。请稍后说「刷新」重试。" % (urllib.parse.urlparse(full_url).netloc, last_err))
             self.http_cache[full_url] = (now, obj)
             return obj
 
@@ -1751,6 +1778,8 @@ class PipelineRunner:
             return {"text": _render(str(a.get("template") or ""), ns), "data": a.get("extra") or {}}
 
         if op == "web_search":
+            if not self._cfg().get("web_search_enabled", True):
+                raise SkillExecError("联网检索已在设置中关闭")
             return _op_web_search(a)
 
         if op == "summarize":
@@ -1867,44 +1896,51 @@ class PipelineRunner:
             ps = [x for x in ps if x][:3]
             return ("\n· 要点：" + "；".join(ps) + "。") if ps else ""
 
-        if not refresh:
+        cache_on = self._cfg().get("result_cache_enabled", True)
+        local_on = self._cfg().get("local_first_enabled", True)
+        if not refresh and cache_on:
             c = self.result_cache.get(ck)
             if c and now - c[0] < 86400 and c[1].get("answer"):
                 ans = dict(c[1]["answer"])
                 ans.update({"origin": "cache", "cache_age": round(now - c[0], 1),
                             "origin_label": "本地知识缓存，%.0f 分钟前学过" % ((now - c[0]) / 60.0)})
                 ans.setdefault("points_block", _pts_block(ans.get("points") or []))
+                ans.setdefault("results", [{"title": ans.get("source_title") or "", "url": ans.get("source_url") or ""}])
                 return ans
-            if now - self._local_miss.get(topic.lower(), 0) >= 300:
-                hits = self._local_lookup(topic)
-                if hits:
-                    best = hits[0]
-                    raw = re.sub(r"[ \t\u3000]+", " ", best.get("snippet") or "").strip()
-                    sents: List[str] = []
-                    if raw:
-                        sents = [x for x in _split_sentences(raw) if x and not x.lstrip().startswith("#")]
-                        if len(sents) > 1 and not re.search(r"[。！？!?；;.…]$", raw):
-                            sents = sents[:-1]
-                        if not sents:
-                            sents = _split_sentences(raw)
-                    if sents:
-                        main_i = max(range(len(sents)), key=lambda i: (
-                            topic.lower() in sents[i].lower(),
-                            1 if re.search(r"(是|指|称为|叫做|定义|研究|利用|通过|包括|推荐|好吃|特色)", sents[i]) else 0,
-                            1 if 16 <= len(sents[i]) <= 140 else 0, -i))
-                        main = sents[main_i][:140]
-                        pts = [x[:90] for i, x in enumerate(sents) if i != main_i][:max_points]
-                    else:
-                        main, pts = raw[:140], []
-                    others = [h["name"] for h in hits[1:4] if h["name"] != best["name"]]
-                    ans = {"topic": topic, "summary": main, "points": pts, "points_block": _pts_block(pts),
-                           "source_title": best["name"], "origin": "local", "origin_label": "本地资料，未联网",
-                           "source_url": "file://" + urllib.parse.quote(best["path"]),
-                           "path": best["path"], "others": others, "cache_age": 0}
+        if not refresh and local_on and now - self._local_miss.get(topic.lower(), 0) >= 300:
+            hits = self._local_lookup(topic)
+            if hits:
+                best = hits[0]
+                raw = re.sub(r"[ \t\u3000]+", " ", best.get("snippet") or "").strip()
+                sents: List[str] = []
+                if raw:
+                    sents = [x for x in _split_sentences(raw) if x and not x.lstrip().startswith("#")]
+                    if len(sents) > 1 and not re.search(r"[。！？!?；;.…]$", raw):
+                        sents = sents[:-1]
+                    if not sents:
+                        sents = _split_sentences(raw)
+                if sents:
+                    main_i = max(range(len(sents)), key=lambda i: (
+                        topic.lower() in sents[i].lower(),
+                        1 if re.search(r"(是|指|称为|叫做|定义|研究|利用|通过|包括|推荐|好吃|特色)", sents[i]) else 0,
+                        1 if 16 <= len(sents[i]) <= 140 else 0, -i))
+                    main = sents[main_i][:140]
+                    pts = [x[:90] for i, x in enumerate(sents) if i != main_i][:max_points]
+                else:
+                    main, pts = raw[:140], []
+                others = [h["name"] for h in hits[1:4] if h["name"] != best["name"]]
+                ans = {"topic": topic, "summary": main, "points": pts, "points_block": _pts_block(pts),
+                       "source_title": best["name"], "origin": "local", "origin_label": "本地资料，未联网",
+                       "source_url": "file://" + urllib.parse.quote(best["path"]),
+                       "path": best["path"], "others": others, "cache_age": 0,
+                       "results": [{"title": best["name"], "url": "file://" + urllib.parse.quote(best["path"])}]}
+                if cache_on:
                     self.result_cache[ck] = (now, {"text": main, "answer": ans})
                     self._save_result_cache()
-                    return ans
-                self._local_miss[topic.lower()] = now
+                return ans
+            self._local_miss[topic.lower()] = now
+        if not self._cfg().get("web_search_enabled", True):
+            raise SkillExecError("联网检索已在设置中关闭，且本地资料未找到相关内容")
         res, engine, used = _web_search_best(topic, limit=6)
         sm = _op_summarize({"topic": used or topic, "results": res, "max_points": max_points})
         if not sm["summary"] and not sm["points"]:
@@ -1912,8 +1948,10 @@ class PipelineRunner:
         ans = {"topic": topic, "summary": sm["summary"], "points": sm["points"],
                "points_block": sm.get("points_block") or _pts_block(sm["points"]),
                "source_title": sm["source_title"], "source_url": sm["source_url"], "origin": "web",
-               "origin_label": "联网检索：%s" % (engine or "搜索"), "engine": engine, "cache_age": 0}
-        if not refresh:
+               "origin_label": "联网检索：%s" % (engine or "搜索"), "engine": engine, "cache_age": 0,
+               "results": [{"title": x.get("title") or "", "url": x.get("url") or "", "snippet": (x.get("snippet") or "")[:120]}
+                           for x in (res or [])[:6] if isinstance(x, dict)]}
+        if not refresh and cache_on:
             self.result_cache[ck] = (now, {"text": sm["summary"], "answer": ans})
             self._save_result_cache()
         return ans
@@ -2115,15 +2153,27 @@ class SkillEvolver:
         self.inference = inference
         self.tools = tool_registry  # ToolRegistry 实例（用于动态注册已学工具）
         self._lock = threading.RLock()
+        self.settings = None  # 由 Runtime 注入，用于读取运行时开关
         self.http_cache: Dict[str, Tuple[float, Any]] = {}
         self.result_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         self._calc_memory: Dict[str, Any] = {}  # 会话记忆：最近一次表达式/结果，支持「那 1+3+...+100 呢」「再乘以2」（必须在 runner 之前初始化）
+        self._turn_is_clarify_reply = False   # 本轮是否在回应上一轮待澄清问题
+        # 待澄清问题只认「发出它之后的下一句」：记录发出时的轮次号、已接上它（匹配/重问/回答）的轮次号
+        self._turns_with_ask = set()           # 发出过待澄清问题的轮次号
+        self._matched_turns = set()            # 已接上待澄清问题的轮次号
+        self._turn_has_clarify_reply = False   # 本轮是否已收到过对它的澄清回复（同轮第二次问就只能算新话题）
+        self._had_pending_at_turn_start = False
         self.runner = PipelineRunner(self.http_cache, app_resolver=find_app,
                                      app_opener=self._op_open_app, memory=self._calc_memory)
+        # 知识问答算子（kb_fill）运行时要用到进化器的结果缓存与本地资料扫描：学习时也会在 runner 里先试跑验证，必须提前挂好
+        self.runner.result_cache = self.result_cache
+        self.runner._save_result_cache = self._save_result_cache
+        self.runner._local_lookup = self._local_lookup
+        self._local_miss: Dict[str, float] = {}  # 本地资料未命中的短期记忆，避免每次追问都重复扫描磁盘
+        self.runner._local_miss = self._local_miss
         self.skills: Dict[str, Dict[str, Any]] = {}
         self.geo_cache: Dict[str, Any] = self._load_json(GEO_CACHE_FILE, {})
         self.geo_miss: set = set()
-        self._local_miss: Dict[str, float] = {}  # 本地资料未命中的短期记忆，避免每次追问都重复扫描磁盘
         self.pending: Dict[str, Any] = self._load_json(PENDING_FILE, {}) or {}
         if not isinstance(self.pending, dict) or "pending" not in self.pending:
             self.pending = {"pending": None}
@@ -2134,11 +2184,23 @@ class SkillEvolver:
         self.current_sid: Optional[str] = None
         self._init_loaded()
 
+    def _cfg(self) -> Dict[str, Any]:
+        return self.settings.get() if self.settings is not None else {}
+
     def begin_turn(self, sid: Optional[str] = None):
         """每轮对话开始：轮次 +1，清空本轮的缺失标记。"""
         self._turn += 1
         self._missing = {}
         self.current_sid = sid
+        pv = self.pending.get("pending") if isinstance(self.pending, dict) else None
+        if isinstance(pv, dict) and time.time() - float(pv.get("at") or 0) > 1200:
+            pv = None
+            self.pending["pending"] = None
+            self.pending["ctx"] = {}
+            self._save_pending()
+        self._had_pending_at_turn_start = isinstance(pv, dict)
+        self._turn_has_clarify_reply = False
+        # 上一轮结束时还挂着的待澄清问题：本轮收到回复由 handle_clarify_reply 接管（是否作废按轮次判定，见 _pending_matches_turn）
         self._pending_ctx = dict(self.pending.get("ctx") or {}) if isinstance(self.pending, dict) else {}
         if self.get_pending() is None and self.pending.get("pending"):
             # 过期的待澄清问题：顺手清掉，避免残留
@@ -2699,6 +2761,9 @@ class SkillEvolver:
     def match_cached(self, text: str, exclude_tools: Optional[set] = None) -> Optional[str]:
         low = (text or "").lower()
         exclude_tools = exclude_tools or set()
+        # 正在回答「需要你确认」的选项（如「广州」「计算器」）：不当作新话题去命中别的已学技能
+        if self._pending_matches_turn(self.current_sid, text):
+            return None
         best = None
         best_score = 0
         for tool_name, spec in self.skills.items():
@@ -2751,8 +2816,34 @@ class SkillEvolver:
                 # 候选确认蓝图：必须是「打开/启动 某应用」句式；「打开文件/网址」不算
                 if not self.looks_like_app_launch(text):
                     continue
+            # 已经在「需要你确认」的选项里（如回复「广州」「计算器」）：不当作新话题重新匹配技能蓝图
+            if self._pending_matches_turn(self.current_sid, text):
+                continue
             return bp
         return None
+
+    def _is_answer_to_pending(self, text: str) -> bool:
+        """这句话是否只是在回答当前挂着的待澄清问题（序号/选项名/取消/补充数字），而不是一个带新意图的完整句子。"""
+        pv = self.pending.get("pending") if isinstance(self.pending, dict) else None
+        if not isinstance(pv, dict) or pv.get("_dead"):
+            return False
+        t = (text or "").strip()
+        if not t or len(t) > 40:
+            return False
+        try:
+            if self.resolve_choice(pv, t) is not None:
+                return True
+        except Exception:
+            pass
+        if re.fullmatch(r"[0-9０-９零一二两三四五六七八九十百千万几第\s.、,，个项号个]+", t):
+            return True
+        # 与待澄清问题无关的完整新句子（如「今天天气怎么样」）不算回答
+        if any(k in t for k in ("怎么样", "是什么", "为什么", "帮我", "请你", "写个", "讲个", "查一下", "算一下")):
+            return False
+        # 纯参数名/数字（城市、应用名、目录名等）：不含动词式的新意图
+        if re.fullmatch(r"[\w\u4e00-\u9fff@._+\-/\\:：~ ]+", t) and not any(k in t for k in ("帮我", "请", "打开", "启动", "天气", "计算")):
+            return True
+        return False
 
     def _looks_multi_app(self, text: str) -> bool:
         """「打开 Safari 和 备忘录」「把 A、B 都打开」「A 和 B 一起打开」这类一次选多个应用的说法。"""
@@ -3237,7 +3328,11 @@ class SkillEvolver:
                 "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             }
 
-            verify_info = self._verify_skill(spec)
+            try:
+                verify_info = self._verify_skill(spec)
+            except SkillExecError as e:
+                return {"learned_now": False, "tool_name": None,
+                        "summary": "现场学习验证未通过（未写入技能，也不影响已有能力）：%s" % e}
             train_rep = self.evolve_model(tool_name, train_texts, holdout_texts)
             if train_rep["status"] != "committed":
                 return {"learned_now": False, "tool_name": None,
@@ -3313,7 +3408,8 @@ class SkillEvolver:
         clean_args = {k: v for k, v in (args or {}).items() if v is not None and k != "refresh"}
         for k, v in (spec.get("default_args") or {}).items():
             clean_args.setdefault(k, v)
-        ttl = int(spec.get("cache_ttl") or 0)
+        cache_on = self._cfg().get("result_cache_enabled", True)
+        ttl = int(spec.get("cache_ttl") or 0) if cache_on else 0
         ck = tool_name + "|" + json.dumps(clean_args, sort_keys=True, ensure_ascii=False)
         now = time.time()
         if ttl > 0:
@@ -3814,9 +3910,10 @@ class SkillEvolver:
             return None
         ck = "local_knowledge|" + topic.lower()
         now = time.time()
+        cache_on = self._cfg().get("result_cache_enabled", True)
         with self._lock:
-            cached = self.result_cache.get(ck)
-        if cached and not refresh and now - cached[0] < 86400:
+            cached = self.result_cache.get(ck) if cache_on else None
+        if cache_on and cached and not refresh and now - cached[0] < 86400:
             return (cached[1].get("text") or "") + "\n[本地优先：命中本地知识缓存，未联网]"
         if not refresh and now - self._local_miss.get(topic.lower(), 0) < 300:
             return None
@@ -3852,9 +3949,10 @@ class SkillEvolver:
             lines.append("· 另有 %d 个相关文件：%s" % (len(others), "、".join(others[:3])))
         lines.append("· 说明：本地已有相关资料，本次未联网；本地找不到时才会自动联网检索并沉淀为新技能。")
         txt = "\n".join(lines)
-        with self._lock:
-            self.result_cache[ck] = (now, {"text": txt, "source": "local"})
-        self._save_result_cache()
+        if cache_on:
+            with self._lock:
+                self.result_cache[ck] = (now, {"text": txt, "source": "local"})
+            self._save_result_cache()
         return txt
 
     def local_first_answer(self, text: str, refresh: bool = False) -> Optional[str]:
@@ -4076,17 +4174,20 @@ class SkillEvolver:
             best = ff.get("best") or {}
             others = ff.get("others") or []
             bs = float(best.get("score") or 0)
-            rivals = [o for o in others if float(o.get("score") or 0) >= bs - 6.0]
+            # 只有「真正难分高下」才追问：同名/同主名的候选（分数差 ≤4，含项目目录 +4 的优先加成）才列出来让用户挑；
+            # 只是前缀相同但文件名不同的（run.command vs run.bat）不算歧义，直接给最佳匹配
+            rivals = [o for o in others if float(o.get("score") or 0) >= bs - 4.0]
             if rivals:
-                opts = [{"label": best["path"], "value": best["path"], "hint": "最佳匹配"}]
+                opts = [{"label": best["path"], "value": best["path"],
+                         "hint": "最佳匹配（%s）" % ("当前目录优先" if best["path"].startswith(BASE + os.sep) else "按相关度排第一")}]
                 for o in rivals[:3]:
-                    opts.append({"label": o["path"], "value": o["path"], "hint": "相近候选"})
+                    opts.append({"label": o["path"], "value": o["path"], "hint": "同名/同主名，相关度相近"})
                 opts.append({"label": "取消", "value": "__cancel__"})
                 return self._ask(sid, {
                     "id": "file_ambiguous", "kind": "choice", "bind_tool": spec, "bind_kind": "file",
-                    "question": "「%s」在多个位置都有匹配，我先按相关度列前 %d 个：" % (q, len(opts) - 1),
-                    "reason": "我不确定你要的是哪一个，请选一项（或直接说完整路径）。",
-                    "options": opts, "value_field": "path",
+                    "question": "找到 %d 个相关度相近的「%s」文件，不确定你要哪一个，按相关度列前 %d 个：" % (1 + len(rivals), q, len(opts) - 1),
+                    "reason": "这些文件同名或同主名、分数接近，我不替你猜；请选一个序号（或直接说完整路径）。",
+                    "options": opts, "value_field": "path", "preset": {"query": q},
                 })
             return None
         # ---------- 桌面动作：打开网址 ----------
@@ -4125,7 +4226,12 @@ class SkillEvolver:
         """登记待澄清问题并返回回复文本。"""
         qid = "q_" + uuid.uuid4().hex[:8]
         payload = dict(payload)
-        payload.update({"id": qid, "session_id": sid, "at": time.time(), "asked_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+        payload.update({"id": qid, "session_id": sid, "at": time.time(), "asked_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                        "_asked_t2": round(time.time(), 2)})
+        payload["_turn_at"] = round(time.time(), 2)
+        payload["_ask_turn"] = self._turn
+        payload.pop("_dead", None)
+        self._turns_with_ask.add(self._turn)
         self.pending["pending"] = payload
         payload["text"] = format_clarify(payload)
         self.pending["ctx"] = dict(self._pending_ctx or {})
@@ -4209,14 +4315,36 @@ class SkillEvolver:
             return pick(int(m2.group(1)) - 1)
         return None
 
+    def _pending_matches_turn(self, sid: Optional[str], text: str, tool: Optional[str] = None) -> bool:
+        """本轮的这句话是否正在「接上」挂着的待澄清问题（它是接上一轮问题的回答，而不是新话题）。
+        用于：回答选项时不再被重新当成新话题去匹配/学习别的技能、也不被别的待澄清问题顶掉。"""
+        if not text or not isinstance(self.pending, dict):
+            return False
+        p = self.pending.get("pending")
+        if not isinstance(p, dict) or p.get("_dead"):
+            return False
+        if sid and p.get("session_id") and p.get("session_id") != sid:
+            return False
+        ask_turn = p.get("_ask_turn")
+        if ask_turn is not None and (self._turn - int(ask_turn) > 1 or int(self._turn) in self._matched_turns):
+            return False   # 已经过了「紧接着的那一句」
+        if tool:
+            return tool == p.get("bind_tool")
+        return self._is_answer_to_pending(text)
+
     def handle_clarify_reply(self, sid: str, text: str, preset_override: Optional[Dict[str, Any]] = None):
         """若该会话有待澄清问题：解析用户回复 → 返回 (action, payload, tool_name, args) 或 None（表示这句话是新话题）。
         action ∈ {"execute", "multi", "switch_url", "cancel", "free", "explain"}。"""
         p = self.get_pending(sid)
         if not p:
             return None
-        # 带明显意图的完整新句子（不是数字/序数/短选项名）→ 视为用户换话题，清掉待澄清继续正常处理
+        # 标记：本轮的这句话正在尝试接上这个待澄清问题（本进程内若最终没用上，由 loop 在 handle 结束时作废）
+        try:
+            self._matched_turns.add(self._turn)
+        except Exception:
+            self._matched_turns = {self._turn}
         t = (text or "").strip()
+        # 带明显意图的完整新句子（不是数字/序数/短选项名）→ 视为用户换话题，清掉待澄清继续正常处理
         kind_b = p.get("bind_kind")
         # 先取本轮生效的上下文（_pending_ctx 可能因别的调用被重置，以持久化的 pending.ctx 为准）
         ctxa = dict(self.pending.get("ctx") or {}) or dict(self._pending_ctx or {})
@@ -4333,7 +4461,7 @@ class SkillEvolver:
         elif p.get("bind_kind") == "app_choices":
             res = ("execute", p, tool, {"query": _clean_app_query(str(ch.get("app") or val)), "round": 0})
         elif p.get("bind_kind") == "file":
-            res = ("execute", p, tool, {"path": ch.get("path") or val})
+            res = ("execute", p, tool, {"query": ch.get("path") or val})
         elif p.get("bind_kind") == "count":
             res = ("execute", p, tool, {"path": val, "kind": ctxa.get("count_kind") or "files"})
         elif p.get("bind_kind") == "city":
@@ -4425,7 +4553,7 @@ class SkillEvolver:
 def public_pending(p: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not p:
         return None
-    return {k: v for k, v in p.items() if k != "at"}
+    return {k: v for k, v in p.items() if k not in ("at", "_asked_t2", "_turn_at", "_dead", "_dead_if_unused", "_ask_turn")}
 
 
 def format_clarify(p: Dict[str, Any]) -> str:

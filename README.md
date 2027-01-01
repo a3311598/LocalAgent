@@ -82,6 +82,29 @@ run.bat
 
 > 如实说明：这是**专用小模型**，不是通用大语言模型。它负责意图、工具和回复模板决策；槽位抽取与回复文本由运行时确定性生成。模型置信度低于 0.55 时启用轻量关键词兜底，并在响应里标注 `source: fallback`。
 
+## 界面与设置
+
+Web 界面为三栏布局，**左栏（会话 / Agent 扫描 / 底部设置）、中间对话区、右栏（待审批 / 候选项 / 工具注册表 / 派发日志）各自独立滚动**，外层页面不滚动；设置面板固定在左栏最底部，展开后在面板内部滚动，不会把会话列表顶出视野。
+
+设置项参考本机常见 Agent 运行时（OpenClaw / Hermes / Codex / WorkBuddy）的配置分类，持久化在 `data/settings.json`，Web / CLI / HTTP API 共享，全部真实生效：
+
+| 分组 | 设置项 | 说明 |
+|---|---|---|
+| 界面与语言 | `language` | `zh` / `en`，一键切换中英文界面（模型与技能回复仍以中文为主） |
+| | `theme` | `light` / `dark` 浅色 / 深色主题 |
+| | `font_size` | 12~18 px 界面字号 |
+| | `show_decision_tags` | 显示 / 隐藏模型决策标签 |
+| | `confirm_destructive` | 删除会话 / 清空上下文前是否弹确认 |
+| 审批与安全 | `auto_approve` / `auto_approve_tools` / `auto_approve_agents` | 自动审批总开关及作用范围 |
+| | `default_timeout` | 默认超时秒数（15~300） |
+| 学习与缓存 | `auto_learn_skills` | 现场自动学习新技能 |
+| | `web_search_enabled` | 联网检索总开关（关闭时仅本地资料与缓存，离线可用） |
+| | `local_first_enabled` | 知识类问题本地资料优先 |
+| | `result_cache_enabled` | 结果 TTL 缓存读写（关闭后每次实时查询） |
+| Agent 与上下文 | `auto_discover_agents` | 启动时自动扫描本机 Agent |
+| | `auto_compact_threshold` | 上下文消息数超过阈值自动压缩（0=关闭） |
+| | `max_file_read_chars` | `read_file` 返回字符上限（2000~100000） |
+
 ## 架构
 
 ```
@@ -164,7 +187,7 @@ run.bat
 | `POST /v1/agents` · `POST /v1/agents/{id}/toggle` | 手动登记与启停 |
 | `POST /v1/agents/{id}/run` | `{task, params, session_id}` 执行任务（可执行型挂起审批或自动审批；仅可唤起型提前拦截提示） |
 | `POST /v1/agents/{id}/launch` | 仅唤起窗口/终端（不发送任务，无需审批，结果写入会话） |
-| `GET /v1/settings` · `POST /v1/settings` | 读取 / 更新设置（`auto_approve`、`auto_approve_tools`、`auto_approve_agents`、`default_timeout`） |
+| `GET /v1/settings` · `POST /v1/settings` | 读取 / 更新全部 16 项设置（界面与语言、审批与安全、学习与缓存、Agent 与上下文，见「界面与设置」） |
 | `GET /v1/approvals` · `POST /v1/approvals/{id}/decide` | 审批列表与非阻塞决定（决定后后台线程执行） |
 | `GET /v1/sessions` · `GET /v1/sessions/{id}/messages` | 会话与消息（不存在的会话返回 404） |
 | `POST /v1/sessions/{id}/clear` · `POST /v1/sessions/{id}/compress` | 清空当前会话上下文 / 把上下文归纳为一条摘要（原消息归档到 `data/sessions/<id>.archive.json`） |

@@ -74,7 +74,7 @@ class ToolRegistry:
         self._reg("get_time", "获取当前本地日期与时间", [], False, self._get_time)
         self._reg("calculator", "安全算术表达式计算", ["expression"], False, self._calculator)
         self._reg("list_dir", "列出目录内容（仅限用户目录）", ["path"], False, self._list_dir)
-        self._reg("read_file", "读取文本文件（≤64KB，仅限用户目录）", ["path"], False, self._read_file)
+        self._reg("read_file", "读取文本文件（上限可在设置中调整，仅限用户目录或项目目录）", ["path"], False, self._read_file)
         self._reg("system_info", "查看本机与运行时基础信息", [], False, self._system_info)
         self._reg("system_health", "只读系统健康体检（CPU/内存/Swap/磁盘/电池/网络/端口，不调用本地模型）",
                   [], False, self._system_health, "system")
@@ -134,10 +134,13 @@ class ToolRegistry:
         p = _safe_path(path)
         if not os.path.isfile(p):
             raise ToolError("文件不存在: %s" % p)
-        if os.path.getsize(p) > 65536:
-            raise ToolError("文件超过 64KB 限制")
+        st = getattr(self, "settings", None)
+        max_chars = int(st.get().get("max_file_read_chars", 20000)) if st else 20000
+        max_bytes = max(65536, max_chars * 4)
+        if os.path.getsize(p) > max_bytes:
+            raise ToolError("文件超过读取大小限制（%d KB）" % (max_bytes // 1024))
         with open(p, "r", encoding="utf-8", errors="replace") as f:
-            return {"path": p, "content": f.read()[:20000]}
+            return {"path": p, "content": f.read()[:max_chars]}
 
     def _system_info(self, args):
         mem = ""

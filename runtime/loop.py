@@ -84,6 +84,7 @@ class AgentLoop:
         if self.evolver.get_pending(session_id) is None:
             return None
         self.evolver.begin_turn(session_id)
+        self.evolver._turn_is_clarify_reply = True
         clar = self.evolver.handle_clarify_reply(session_id, text, preset_override=preset_override)
         if clar is None:
             return None
@@ -100,6 +101,8 @@ class AgentLoop:
         sid = session_id if (session_id and self.sessions.exists(session_id)) else self.sessions.create()["id"]
         if self.evolver is not None:
             self.evolver.begin_turn(sid)
+        # 只有「发出待澄清问题之后的紧接着这一句」才可能是在回答它；在进入正常流程前先判定并记下（之后匹配技能/学习都不再顶掉它）
+        self._clarify_answer_turn = bool(self.evolver._pending_matches_turn(sid, user_text))
         umsg = self.sessions.append(sid, "user", user_text)
         self.bus.publish("message", {"session_id": sid, "message": umsg})
         if self.evolver is not None:
@@ -139,6 +142,9 @@ class AgentLoop:
                                            {"intent": "chat", "tool": "none", "template": "none", "source": "clarify"})
             clar = self.evolver.handle_clarify_reply(sid, user_text)
             if clar is not None:
+                # 本句就是在回答上一轮的待澄清问题（标记后，若 _handle_clarify_outcome 返回 None 走新话题，
+                # 会在 handle 发布 decision 之后被判定为新话题；正常返回则待澄清项已消费/已重问）
+                self.evolver._turn_is_clarify_reply = True
                 handled = self._handle_clarify_outcome(sid, user_text, clar)
                 if handled is not None:
                     return handled
@@ -193,11 +199,14 @@ class AgentLoop:
             # 3) 未学蓝图骨架命中且模型未锁定某个专用内置工具：先本地资料/缓存，本地走不通再现场学习（联网兜底）
             elif bp_hit and auto_learn_on and (model_tool is None or model_tool_learned
                                                or model_tool in override or decision["source"] == "fallback"):
-                local_ans = self.evolver.local_first_answer(user_text, refresh=refresh)
+                local_ans = (self.evolver.local_first_answer(user_text, refresh=refresh)
+                             if self.settings.get().get("local_first_enabled", True) else None)
                 if local_ans:
                     decision.update({"intent": "tool", "tool": "local_knowledge",
                                      "template": "none", "source": "local_first"})
                     return self._assistant_wrap(sid, local_ans, decision)
+                if bp_hit.get("local_first") and not self.settings.get().get("web_search_enabled", True):
+                    return self._assistant_wrap(sid, "联网检索已在设置中关闭，且本地资料未找到相关内容。可在左侧「设置 → 学习与缓存」重新开启。", decision)
                 tool_name, learn_summary = self._learn_or_none(user_text, learn_text=user_text, sid=sid)
                 use_tool = bool(tool_name)
                 decision.update({"intent": "tool", "tool": tool_name or "none", "template": "none", "source": "evolve"})
@@ -212,9 +221,14 @@ class AgentLoop:
                                            {"intent": "tool", "tool": "skill_open_app",
                                             "template": "none", "source": "app_not_found"})
             # 4) 其它情况：若模型选的已学技能并没有关键词命中（短续问如「北京呢」容易被模型误判成知识查询），
-            #    优先按对话上下文沿用上一轮技能；否则直接信任模型已选出的已注册工具
+            #    优先按对话上下文沿用上一轮技能；「那 XXX 呢 / 换成 XXX」这类明显续问即使模型低置信度选错别的工具也先看上下文；
+            #    否则直接信任模型已选出的已注册工具
             elif model_tool is not None:
-                fu = self._contextual_followup(sid, user_text) if (model_tool_learned and not cached_t) else None
+                conf_t = float(((decision.get("confidence") or {}).get("tool")) or 0)
+                fu = self._contextual_followup(sid, user_text) if (
+                    (model_tool_learned and not cached_t)
+                    or (not cached_t and not model_tool_learned and conf_t < 0.6
+                        and self._FOLLOWUP_MARK_RE.search(user_text))) else None
                 if fu:
                     tool_name, follow_args = fu
                     use_tool = True
@@ -237,6 +251,17 @@ class AgentLoop:
 
         self.bus.publish("decision", {"session_id": sid, "decision": decision})
 
+        # 走到这里：本句若没能用上上一轮的「需要你确认」（既没有执行/取消/重问/选“我自己说”，
+        # 例如工作流先学习、命中别的技能、闲聊、答非所问）→ 它是新话题，旧的待澄清项作废，不再挂着影响后续消息
+        if self.evolver is not None and not getattr(self.evolver, "_turn_is_clarify_reply", False):
+            try:
+                self.evolver._matched_turns.add(self.evolver._turn)
+                if self.evolver.get_pending(sid) is not None:
+                    self.evolver.clear_pending(sid)
+            except Exception:
+                pass
+        self.evolver._turn_is_clarify_reply = False
+
         if use_tool and self.tools.get(tool_name):
             spec = self.tools.get(tool_name)
             known = self.tools.agents.list()
@@ -245,7 +270,8 @@ class AgentLoop:
                     slots = dict(follow_args)
                 else:
                     # 不确定就问：参数有歧义/缺失时先列出前 N 个可选项让用户确定，不贸然猜测执行
-                    clar = self.evolver.maybe_clarify(user_text, sid, tool=tool_name)
+                    # （本句已是在回答上一个待澄清问题时，不再追问新的、把旧问题顶掉）
+                    clar = None if getattr(self, "_clarify_answer_turn", False) else self.evolver.maybe_clarify(user_text, sid, tool=tool_name)
                     if clar:
                         # 先展示「需要你确认」的问题，再把本次学习摘要（若有）附在后面，方便在对话里看到新技能学到了什么
                         learn_note = learn_summary or ""
@@ -258,7 +284,7 @@ class AgentLoop:
                         slots = self.evolver.extract_args(tool_name, user_text)
                     except Exception as e:
                         from .evolve import MathClarify
-                        if isinstance(e, MathClarify):
+                        if isinstance(e, MathClarify) and not getattr(self, "_clarify_answer_turn", False):
                             clar = self.evolver.maybe_clarify(user_text, sid, tool=tool_name)
                             if clar:
                                 learn_note = learn_summary or ""
@@ -273,6 +299,7 @@ class AgentLoop:
                 # 本地优先：开启时知识类技能执行前，先查本地知识缓存与本地资料；本地走不通才真正联网（用户说「刷新」时跳过）
                 ev_spec = (self.evolver.skills.get(tool_name) or {}) if self.evolver is not None else {}
                 if (ev_spec.get("local_first") and self.settings.get().get("auto_learn_skills", True)
+                        and self.settings.get().get("local_first_enabled", True)
                         and not refresh and slots.get("topic")):
                     local_ans = self.evolver.local_knowledge_for_topic(str(slots["topic"]), refresh=refresh)
                     if local_ans:
@@ -481,7 +508,13 @@ class AgentLoop:
             if not has_mark:
                 return None
             topic = self.evolver._extract_topic(t)
-            topic = re.sub(r"^(?:那|还有|另外|换成|换到|改查|改问|再查一下|再查|再问一下|再问|再来一个|再来)", "", topic).strip(" ：:，,、\"'“”「」『』")
+            if not topic or topic == t:
+                # 兜底：短续问去掉提示词后剩下的部分（「那区块链呢」→「区块链」「换成红烧肉」→「红烧肉」）
+                topic = re.sub(r"^(?:那|还有|另外|换成|换到|改查|改问|再查一下|再查|再问一下|再问|再来一个|再来|查一下|查查|看看|介绍一下|说说)", "", t)
+                topic = re.sub(r"(?:呢|吗|怎么样|如何|是什么|吧)[？?。.!！]*$", "", topic).strip(" ？?。：:，,、\"'“”「」『』")
+            else:
+                topic = re.sub(r"^(?:那|还有|另外|换成|换到|改查|改问|再查一下|再查|再问一下|再问|再来一个|再来)", "", topic).strip(" ：:，,、\"'“”「」『』")
+            topic = topic.strip(" ？?。.!！")
             if len(topic) < 2 or len(topic) > 30:
                 return None
             return prev_tool, {"topic": topic}

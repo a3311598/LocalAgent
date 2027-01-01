@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -9,72 +9,100 @@
     --bg: #f6f7f9; --panel: #ffffff; --line: #e4e7ec; --text: #1f2937;
     --muted: #6b7280; --accent: #2563eb; --accent-soft: #eff6ff;
     --green: #15803d; --green-soft: #f0fdf4; --amber: #b45309; --amber-soft: #fffbeb;
-    --red: #b91c1c; --red-soft: #fef2f2;
+    --red: #b91c1c; --red-soft: #fef2f2; --ui-font: 14px;
+  }
+  html[data-theme="dark"] {
+    --bg: #0b1220; --panel: #151f30; --line: #2b3a50; --text: #e2e8f0;
+    --muted: #94a3b8; --accent: #60a5fa; --accent-soft: #1e3a5f;
+    --green: #4ade80; --green-soft: #14372b; --amber: #fbbf24; --amber-soft: #453014;
+    --red: #f87171; --red-soft: #451a1a;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); }
-  header { height: 54px; background: var(--panel); border-bottom: 1px solid var(--line); display: flex; align-items: center; padding: 0 20px; gap: 14px; }
+  html, body { height: 100%; overflow: hidden; }
+  body { margin: 0; font: var(--ui-font)/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #cbd5e1; border: 2px solid transparent; background-clip: content-box; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: #94a3b8; background-clip: content-box; }
+  html[data-theme="dark"] ::-webkit-scrollbar-thumb { background: #475569; background-clip: content-box; }
+  html[data-theme="dark"] ::-webkit-scrollbar-thumb:hover { background: #64748b; background-clip: content-box; }
+
+  header { height: 54px; flex-shrink: 0; background: var(--panel); border-bottom: 1px solid var(--line); display: flex; align-items: center; padding: 0 20px; gap: 14px; }
   .logo { font-weight: 700; font-size: 16px; }
-  .badge { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: var(--green-soft); color: var(--green); border: 1px solid #bbf7d0; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: var(--green-soft); color: var(--green); border: 1px solid var(--green); white-space: nowrap; }
   .muted { color: var(--muted); font-size: 12px; }
   .spacer { flex: 1; }
-  main { display: grid; grid-template-columns: 260px 1fr 290px; height: calc(100vh - 54px); }
-  aside { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 14px; }
-  aside.left { display: flex; flex-direction: column; overflow: hidden; }
-  aside.left .side-scroll { flex: 1; overflow-y: auto; min-height: 0; }
-  aside.left details.settings { flex-shrink: 0; margin: 10px 0 0; }
-  aside.right { border-right: 0; border-left: 1px solid var(--line); }
+  main { display: grid; grid-template-columns: 270px minmax(360px, 1fr) 300px; height: calc(100vh - 54px); min-height: 0; overflow: hidden; }
+  aside, .chat { min-height: 0; min-width: 0; overflow: hidden; }
+  aside { background: var(--panel); padding: 14px; }
+  aside.left { display: flex; flex-direction: column; border-right: 1px solid var(--line); }
+  aside.left .side-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
+  aside.left details.settings { flex-shrink: 0; max-height: 58%; overflow-y: auto; margin: 10px 0 0; padding: 8px 10px; }
+  aside.left details.settings > summary { position: sticky; top: -8px; background: var(--panel); z-index: 1; padding: 2px 0 5px; }
+  aside.right { border-right: 0; border-left: 1px solid var(--line); overflow-y: auto; padding-bottom: 20px; }
   .sec-title { font-weight: 600; font-size: 12px; color: var(--muted); letter-spacing: .04em; margin: 4px 0 10px; display: flex; align-items: center; justify-content: space-between; }
-  .card { border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; margin-bottom: 8px; background: #fff; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; margin-bottom: 8px; background: var(--panel); }
   .row { display: flex; align-items: center; gap: 8px; }
-  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: #fff; color: var(--text); border-radius: 6px; padding: 5px 10px; font-size: 12px; }
-  button:hover { border-color: #cbd5e1; background: #f9fafb; }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 5px 10px; font-size: 12px; }
+  button:hover { border-color: var(--accent); background: var(--accent-soft); }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.primary:hover { background: #1d4ed8; }
+  button.primary:hover { filter: brightness(1.08); background: var(--accent); }
+  html[data-theme="dark"] button.primary { color: #0b1220; }
   button.ok { background: var(--green); border-color: var(--green); color: #fff; }
   button.danger { background: var(--red); border-color: var(--red); color: #fff; }
   button.sm { padding: 3px 7px; font-size: 11px; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
   .item { padding: 6px 8px; border-radius: 6px; cursor: pointer; margin-bottom: 4px; font-size: 13px; display: flex; align-items: center; gap: 6px; }
-  .item:hover { background: #f3f4f6; }
+  .item:hover { background: var(--accent-soft); }
   .item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
   .item .s-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .item .s-time { font-size: 10px; color: var(--muted); font-weight: 400; flex-shrink: 0; }
   .item .s-del { border: 0; background: transparent; color: var(--muted); padding: 0 4px; font-size: 14px; line-height: 1; border-radius: 4px; flex-shrink: 0; }
   .item .s-del:hover { color: var(--red); background: var(--red-soft); }
-  .chat-toolbar { display: flex; align-items: center; gap: 8px; padding: 7px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .chat-toolbar { display: flex; align-items: center; gap: 8px; padding: 7px 20px; border-bottom: 1px solid var(--line); background: var(--panel); flex-shrink: 0; }
   .chat-toolbar .s-name { font-weight: 600; font-size: 13px; max-width: 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chat { display: flex; flex-direction: column; min-width: 0; }
-  .stream { flex: 1; overflow-y: auto; padding: 20px 26px; }
+  .chat { display: flex; flex-direction: column; }
+  .stream { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 26px; }
   .msg { margin-bottom: 16px; max-width: 820px; }
   .msg.user { margin-left: auto; }
   .bubble { padding: 10px 14px; border-radius: 10px; white-space: pre-wrap; word-break: break-word; }
   .msg.user .bubble { background: var(--accent); color: #fff; border-bottom-right-radius: 3px; }
+  html[data-theme="dark"] .msg.user .bubble { color: #0b1220; }
   .msg.assistant .bubble { background: var(--panel); border: 1px solid var(--line); border-bottom-left-radius: 3px; }
   .meta { font-size: 11px; color: var(--muted); margin-top: 4px; }
   .tag { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); margin-right: 4px; }
   .tag.fb { background: var(--amber-soft); color: var(--amber); }
-  .composer { border-top: 1px solid var(--line); background: var(--panel); padding: 10px 20px 12px; display: flex; flex-direction: column; gap: 8px; }
+  html[data-hide-tags="1"] .meta .tag { display: none; }
+  .composer { border-top: 1px solid var(--line); background: var(--panel); padding: 10px 20px 12px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; max-height: 42%; overflow-y: auto; }
   .target-bar, .composer-row { display: flex; align-items: center; gap: 8px; }
-  select, input[type=number] { border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; font-size: 12px; background: #fff; color: var(--text); outline: none; max-width: 100%; }
+  select, input[type=number] { border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; font-size: 12px; background: var(--panel); color: var(--text); outline: none; max-width: 100%; }
   select:focus, input[type=number]:focus { border-color: var(--accent); }
   .agent-detail { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 12px; }
   .detail-line { margin-bottom: 6px; }
   .detail-line label { display: block; color: var(--muted); font-size: 11px; margin-bottom: 3px; }
   .detail-line select { width: 100%; }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  details.settings { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; background: #fff; }
-  details.settings summary { cursor: pointer; font-weight: 600; font-size: 12px; color: var(--text); list-style: none; display: flex; justify-content: space-between; align-items: center; }
-  details.settings summary::-webkit-details-marker { display: none; }
-  .set-row { font-size: 12px; margin-top: 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .set-row.sub { margin-top: 5px; margin-left: 20px; color: var(--muted); font-size: 11px; gap: 10px; }
+  details.settings { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; background: var(--panel); }
+  details.settings > summary { cursor: pointer; font-weight: 600; font-size: 12px; color: var(--text); list-style: none; display: flex; justify-content: space-between; align-items: center; }
+  details.settings > summary::-webkit-details-marker { display: none; }
+  details.set-group { border-top: 1px solid var(--line); padding: 6px 0 3px; }
+  details.set-group summary { cursor: pointer; font-size: 11px; font-weight: 600; color: var(--muted); list-style: none; }
+  details.set-group summary::-webkit-details-marker { display: none; }
+  details.set-group summary::before { content: '▸ '; }
+  details.set-group[open] summary::before { content: '▾ '; }
+  .set-row { font-size: 12px; margin-top: 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .set-row.sub { margin-top: 4px; margin-left: 16px; color: var(--muted); font-size: 11px; gap: 10px; }
   .set-row label { cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
-  input[type=text] { flex: 1; border: 1px solid var(--line); border-radius: 7px; padding: 9px 12px; font: inherit; outline: none; }
+  .set-row select { padding: 2px 5px; font-size: 11px; }
+  .set-row .num { width: 62px; padding: 2px 5px; font-size: 11px; }
+  .set-row .num-wide { width: 86px; padding: 2px 5px; font-size: 11px; }
+  .set-note { color: var(--muted); font-size: 11px; margin-top: 6px; line-height: 1.45; }
+  input[type=text] { flex: 1; border: 1px solid var(--line); border-radius: 7px; padding: 9px 12px; font: inherit; background: var(--panel); color: var(--text); outline: none; }
   input[type=text]:focus { border-color: var(--accent); }
-  .approval { border: 1px solid #fcd34d; background: var(--amber-soft); border-radius: 8px; padding: 10px; margin-bottom: 8px; font-size: 12px; }
-  .clarify { border: 1px solid #93c5fd; background: #eff6ff; border-radius: 8px; padding: 10px; margin-bottom: 8px; font-size: 12px; }
+  .approval { border: 1px solid var(--amber); background: var(--amber-soft); border-radius: 8px; padding: 10px; margin-bottom: 8px; font-size: 12px; }
+  .clarify { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 8px; padding: 10px; margin-bottom: 8px; font-size: 12px; }
   .clarify .q { font-size: 12.5px; margin-bottom: 3px; }
-  .clarify button.opt { display: block; width: 100%; text-align: left; margin-top: 5px; background: #fff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 5px 8px; font-size: 12px; cursor: pointer; color: var(--text); }
-  .clarify button.opt:hover { background: #dbeafe; border-color: #60a5fa; }
+  .clarify button.opt { display: block; width: 100%; text-align: left; margin-top: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font-size: 12px; cursor: pointer; color: var(--text); }
+  .clarify button.opt:hover { border-color: var(--accent); }
   .clarify button.opt:disabled { opacity: .5; cursor: not-allowed; }
   .clarify .foot { margin-top: 7px; color: var(--muted); font-size: 11px; }
   .tool-row { font-size: 11px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
@@ -86,80 +114,242 @@
 <body>
 <header>
   <div class="logo">LocalAgent</div>
-  <span class="badge" id="status">本地离线</span>
-  <span class="muted" id="modelInfo">加载中…</span>
+  <span class="badge" id="status" data-i18n="status">本地离线</span>
+  <span class="muted" id="modelInfo">…</span>
   <div class="spacer"></div>
-  <span class="muted">自训练模型 + 全新 Agent 运行时</span>
+  <span class="muted" data-i18n="tagline">自训练模型 + 全新 Agent 运行时</span>
 </header>
 <main>
   <aside class="left">
     <div class="side-scroll">
-      <div class="sec-title">会话 <button class="sm" id="newSession">+ 新建</button></div>
+      <div class="sec-title"><span data-i18n="sessions">会话</span> <button class="sm" id="newSession" data-i18n="newSession">+ 新建</button></div>
       <div id="sessions"></div>
-      <div class="sec-title" style="margin-top:14px">Agent 扫描 <button class="sm" id="discover">扫描</button></div>
+      <div class="sec-title" style="margin-top:14px"><span data-i18n="agentScan">Agent 扫描</span> <button class="sm" id="discover" data-i18n="scan">扫描</button></div>
       <div id="agents"></div>
     </div>
     <details class="settings" id="settingsBox">
-      <summary>设置 <span class="tag" id="autoBadge">自动审批关</span></summary>
-      <div class="set-row">
-        <label><input type="checkbox" id="setAutoApprove"> 开启自动审批</label>
-      </div>
-      <div class="set-row sub">
-        <label><input type="checkbox" id="setAutoTools"> 普通工具</label>
-        <label><input type="checkbox" id="setAutoAgents"> 外部 Agent 调用</label>
-      </div>
-      <div class="set-row">
-        <label><input type="checkbox" id="setAutoLearn"> 现场自动学习新技能</label>
-      </div>
-      <div class="muted" style="font-size:11px;margin-top:2px">纯代码合成 + 自建模型增量训练 + 技能/结果缓存；可现场学习：计算（含数列求和/续算）、目录统计、打开应用/多开应用/打开网址、查找本机文件、开放域问答与推荐（本地优先）、公开 JSON 接口与示教文本规则；信息不清楚时会先列出前 N 个编号选项让你选，不瞎猜；不调用 Ollama 等本地大模型。</div>
-      <div class="set-row">
-        <span class="muted">默认超时</span>
-        <input type="number" id="setTimeout" min="15" max="300" step="5" style="width:66px;padding:2px 6px" />
-        <span class="muted">秒</span>
-      </div>
-      <div class="muted" style="font-size:11px;margin-top:6px">批准后后台异步执行；自动审批只对勾选的范围生效。</div>
+      <summary><span data-i18n="settings">设置</span> <span class="tag" id="autoBadge">自动审批关</span></summary>
+      <details class="set-group" open>
+        <summary data-i18n="grpUi">界面与语言</summary>
+        <div class="set-row">
+          <span class="muted" data-i18n="language">语言</span>
+          <select id="setLang"><option value="zh">简体中文</option><option value="en">English</option></select>
+          <span class="muted" data-i18n="theme">主题</span>
+          <select id="setTheme"><option value="light" data-i18n="light">浅色</option><option value="dark" data-i18n="dark">深色</option></select>
+        </div>
+        <div class="set-row">
+          <span class="muted" data-i18n="fontSize">字号</span>
+          <select id="setFontSize"><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option><option>18</option></select>
+          <span class="muted">px</span>
+        </div>
+        <div class="set-row"><label><input type="checkbox" id="setShowTags"> <span data-i18n="showTags">显示模型决策标签</span></label></div>
+        <div class="set-row"><label><input type="checkbox" id="setConfirmDestructive"> <span data-i18n="confirmDestructive">删除/清空前确认</span></label></div>
+      </details>
+      <details class="set-group" open>
+        <summary data-i18n="grpApproval">审批与安全</summary>
+        <div class="set-row"><label><input type="checkbox" id="setAutoApprove"> <span data-i18n="enableAutoApprove">开启自动审批</span></label></div>
+        <div class="set-row sub">
+          <label><input type="checkbox" id="setAutoTools"> <span data-i18n="autoTools">普通工具</span></label>
+          <label><input type="checkbox" id="setAutoAgents"> <span data-i18n="autoAgents">外部 Agent 调用</span></label>
+        </div>
+        <div class="set-row">
+          <span class="muted" data-i18n="timeout">默认超时</span>
+          <input type="number" class="num" id="setTimeout" min="15" max="300" step="5" />
+          <span class="muted" data-i18n="seconds">秒</span>
+        </div>
+      </details>
+      <details class="set-group" open>
+        <summary data-i18n="grpLearn">学习与缓存</summary>
+        <div class="set-row"><label><input type="checkbox" id="setAutoLearn"> <span data-i18n="autoLearn">现场自动学习新技能</span></label></div>
+        <div class="set-row"><label><input type="checkbox" id="setWebSearch"> <span data-i18n="webSearch">联网检索</span></label></div>
+        <div class="set-row"><label><input type="checkbox" id="setLocalFirst"> <span data-i18n="localFirst">本地资料优先</span></label></div>
+        <div class="set-row"><label><input type="checkbox" id="setResultCache"> <span data-i18n="resultCache">结果缓存复用（TTL）</span></label></div>
+        <div class="set-note" data-i18n="learnNote">纯代码合成 + 自建模型增量训练 + 技能/结果缓存；不调用 Ollama 等本地大模型。</div>
+      </details>
+      <details class="set-group">
+        <summary data-i18n="grpAgent">Agent 与上下文</summary>
+        <div class="set-row"><label><input type="checkbox" id="setAutoDiscover"> <span data-i18n="autoDiscover">启动时自动扫描 Agent</span></label></div>
+        <div class="set-row">
+          <span class="muted" data-i18n="compactThreshold">自动压缩阈值（条，0=关闭）</span>
+          <input type="number" class="num" id="setCompactThreshold" min="0" max="500" step="5" />
+        </div>
+        <div class="set-row">
+          <span class="muted" data-i18n="maxReadChars">文件读取上限（字符）</span>
+          <input type="number" class="num-wide" id="setMaxReadChars" min="2000" max="100000" step="2000" />
+        </div>
+      </details>
+      <div class="set-note" data-i18n="settingsNote">批准后后台异步执行；自动审批只对勾选的范围生效。界面语言不影响模型与技能回复（以中文为主）。</div>
     </details>
   </aside>
 
   <section class="chat">
     <div class="chat-toolbar">
-      <span class="s-name" id="curSessionTitle">会话</span>
+      <span class="s-name" id="curSessionTitle" data-i18n="session">会话</span>
       <span class="muted" id="ctxInfo"></span>
       <div class="spacer"></div>
-      <button class="sm" id="btnCompress" title="把当前会话历史归纳成一条摘要，节省上下文（原始消息归档保留）">压缩上下文</button>
-      <button class="sm" id="btnClear" title="清空当前会话的全部消息">清空上下文</button>
-      <button class="sm danger" id="btnDeleteSession" title="删除当前会话">删除会话</button>
+      <button class="sm" id="btnCompress" data-i18n="compress" data-i18n-title="compress">压缩上下文</button>
+      <button class="sm" id="btnClear" data-i18n="clear" data-i18n-title="clear">清空上下文</button>
+      <button class="sm danger" id="btnDeleteSession" data-i18n="delete" data-i18n-title="delete">删除会话</button>
     </div>
     <div class="stream" id="stream"></div>
     <div class="composer">
       <div class="target-bar">
-        <span class="muted">调用目标</span>
-        <select id="target" style="min-width:220px"></select>
+        <span class="muted" data-i18n="target">调用目标</span>
+        <select id="target" style="min-width:200px"></select>
         <span class="muted mono" id="targetModel"></span>
-        <button class="sm" id="launchOnly" style="display:none">仅唤起窗口</button>
+        <button class="sm" id="launchOnly" style="display:none" data-i18n="launchOnly">仅唤起窗口</button>
         <div class="spacer"></div>
-        <span class="muted" id="targetHint">选中智能体后，对话内容将直接作为任务发给它</span>
+        <span class="muted" id="targetHint" data-i18n="targetHintDefault">选中智能体后，对话内容将直接作为任务发给它</span>
       </div>
       <div class="composer-row">
-        <input type="text" id="input" placeholder="试试：算一下 1+2+3+...+100 / 我桌面有多少个文件 / 汕头美食有哪些 / 打开微信" autocomplete="off" />
-        <button class="primary" id="send">发送</button>
+        <input type="text" id="input" data-i18n-ph="inputPlaceholder" autocomplete="off" />
+        <button class="primary" id="send" data-i18n="send">发送</button>
       </div>
     </div>
   </section>
 
   <aside class="right">
-    <div class="sec-title" id="clarifyTitle" style="display:none">需要你确认</div>
+    <div class="sec-title" id="clarifyTitle" style="display:none" data-i18n="needConfirm">需要你确认</div>
     <div id="clarify"></div>
-    <div class="sec-title">待审批</div>
-    <div id="approvals"><div class="empty">暂无待审批操作</div></div>
-    <div class="sec-title" style="margin-top:18px">工具注册表</div>
+    <div class="sec-title" data-i18n="pendingApprovals">待审批</div>
+    <div id="approvals"></div>
+    <div class="sec-title" style="margin-top:18px" data-i18n="toolRegistry">工具注册表</div>
     <div id="tools"></div>
-    <div class="sec-title" style="margin-top:18px">派发日志</div>
-    <div id="dispatches"><div class="empty">暂无派发记录</div></div>
+    <div class="sec-title" style="margin-top:18px" data-i18n="dispatchLog">派发日志</div>
+    <div id="dispatches"></div>
   </aside>
 </main>
 <script>
+/* ---------- 多语言字典 ---------- */
+const I18N = {
+  zh: {
+    status: '本地离线', tagline: '自训练模型 + 全新 Agent 运行时',
+    modelInfo: '自训练权重 {0} MB · {1} 个工具',
+    sessions: '会话', newSession: '+ 新建', agentScan: 'Agent 扫描', scan: '扫描', settings: '设置',
+    autoOn: '自动审批开', autoOff: '自动审批关',
+    grpUi: '界面与语言', language: '语言', theme: '主题', light: '浅色', dark: '深色', fontSize: '字号',
+    showTags: '显示模型决策标签', confirmDestructive: '删除/清空前确认',
+    grpApproval: '审批与安全', enableAutoApprove: '开启自动审批', autoTools: '普通工具', autoAgents: '外部 Agent 调用',
+    timeout: '默认超时', seconds: '秒',
+    grpLearn: '学习与缓存', autoLearn: '现场自动学习新技能', webSearch: '联网检索',
+    localFirst: '本地资料优先', resultCache: '结果缓存复用（TTL）',
+    learnNote: '纯代码合成 + 自建模型增量训练 + 技能/结果缓存；不调用 Ollama 等本地大模型。',
+    grpAgent: 'Agent 与上下文', autoDiscover: '启动时自动扫描 Agent',
+    compactThreshold: '自动压缩阈值（条，0=关闭）', maxReadChars: '文件读取上限（字符）',
+    settingsNote: '批准后后台异步执行；自动审批只对勾选的范围生效。界面语言不影响模型与技能回复（以中文为主）。',
+    session: '会话', emptyContext: '空上下文', contextCompressed: '上下文已压缩为摘要（原始消息已归档）',
+    contextCount: '当前上下文 {0} 条消息', noContextToCompress: '当前没有可压缩的上下文',
+    compress: '压缩上下文', clear: '清空上下文', delete: '删除会话',
+    target: '调用目标', localTarget: 'LocalAgent（自训练模型）', launchOnly: '仅唤起窗口',
+    targetHintDefault: '选中智能体后，对话内容将直接作为任务发给它', targetHintLocal: '使用自训练模型对话',
+    inputPlaceholder: '试试：算一下 1+2+3+...+100 / 我桌面有多少个文件 / 汕头美食有哪些 / 打开微信',
+    send: '发送', execSuffix: ' · 可执行', launchSuffix: ' · 仅可唤起', disabledSuffix: ' · 不可执行',
+    targetHintExec: '输入内容直接交给 {0} 执行并回传结果（{1}）', autoApproved: '自动审批', needApproval: '需审批，后台运行',
+    targetPlaceholderExec: '给 {0} 的任务，回车直接发送',
+    targetHintGui: '{0} 仅支持唤起，不支持直接执行；可点上方「仅唤起窗口」',
+    targetPlaceholderGui: '该目标仅可唤起窗口，请点「仅唤起窗口」或切换其它可执行目标',
+    targetHintNoEntry: '未找到可执行入口（{0}）', targetPlaceholderDisabled: '该 Agent 暂不可执行',
+    cannotExecHint: '{0} 仅可唤起，请点目标栏「仅唤起窗口」或换「可执行」目标',
+    needConfirm: '需要你确认', pendingApprovals: '待审批', toolRegistry: '工具注册表', dispatchLog: '派发日志',
+    noApprovals: '暂无待审批操作', noDispatches: '暂无调用记录', noSessions: '暂无会话', noAgents: '点「扫描」加载本机 Agent',
+    approve: '批准', reject: '拒绝', approvedRunning: '已批准·后台执行中', rejected: '已拒绝',
+    clarifyFoot: '点选项即可继续（相当于回复它的序号）；也可以在对话框回复序号/名字；回复「取消」放弃本次操作；「1和3」可多选。',
+    executable: '可执行', launchOnlyTag: '仅可唤起', notExecutable: '不可执行',
+    selectExec: '选用执行', launch: '唤起', launching: '唤起中…', enable: '启用', disable: '停用',
+    clickForModels: '点击查看模型与参数', availableModels: '可用模型（{0} 个{1}）',
+    timeoutLabel: '超时（秒，留空默认 {0}）', useThisConfig: '用此配置在对话框执行',
+    toolLearned: '已学技能', toolApproval: '需审批',
+    dispatchOk: '完成', dispatchLaunched: '已唤起', dispatchError: '失败', dispatchKindLaunch: '唤起',
+    tagClarify: '需要你确认 · 列候选项', tagLocal: '本地优先命中', tagFallback: '规则兜底', tagModel: '自训练模型',
+    confirmDeleteSession: '确定删除这个会话吗？删除后不可恢复。',
+    deleteFailed: '删除失败：', unknownError: '未知错误',
+    confirmClear: '确定清空当前会话的上下文吗？（会话保留，消息清空）',
+    compressFailed: '压缩失败：', newSessionTitle: '新会话',
+  },
+  en: {
+    status: 'Local offline', tagline: 'Self-trained model + new Agent runtime',
+    modelInfo: 'Self-trained weights {0} MB · {1} tools',
+    sessions: 'Sessions', newSession: '+ New', agentScan: 'Agent Scan', scan: 'Scan', settings: 'Settings',
+    autoOn: 'Auto-approve ON', autoOff: 'Auto-approve OFF',
+    grpUi: 'Interface & Language', language: 'Language', theme: 'Theme', light: 'Light', dark: 'Dark', fontSize: 'Font size',
+    showTags: 'Show decision tags', confirmDestructive: 'Confirm before delete/clear',
+    grpApproval: 'Approvals & Security', enableAutoApprove: 'Enable auto-approve', autoTools: 'Regular tools', autoAgents: 'External Agent calls',
+    timeout: 'Default timeout', seconds: 'sec',
+    grpLearn: 'Learning & Cache', autoLearn: 'Auto-learn new skills on demand', webSearch: 'Web search',
+    localFirst: 'Local-first lookup', resultCache: 'Result cache (TTL)',
+    learnNote: 'Pure-code synthesis + online training of self-built model + skill/result cache; no Ollama or other local LLMs.',
+    grpAgent: 'Agents & Context', autoDiscover: 'Auto-scan Agents at startup',
+    compactThreshold: 'Auto-compact threshold (msgs, 0=off)', maxReadChars: 'File read limit (chars)',
+    settingsNote: 'Approved actions run in the background; auto-approve applies only to selected scopes. UI language does not translate model/skill replies (mainly Chinese).',
+    session: 'Session', emptyContext: 'Empty context', contextCompressed: 'Context compacted to summary (originals archived)',
+    contextCount: '{0} messages in context', noContextToCompress: 'No context to compact',
+    compress: 'Compact', clear: 'Clear', delete: 'Delete',
+    target: 'Target', localTarget: 'LocalAgent (self-trained)', launchOnly: 'Launch only',
+    targetHintDefault: 'Select an Agent to send your input directly as a task', targetHintLocal: 'Chat with the self-trained model',
+    inputPlaceholder: 'Try: compute 1+2+3+...+100 / count files on Desktop / Open WeChat',
+    send: 'Send', execSuffix: ' · executable', launchSuffix: ' · launch only', disabledSuffix: ' · unavailable',
+    targetHintExec: 'Input is sent to {0} and the result is returned ({1})', autoApproved: 'auto-approved', needApproval: 'approval required, runs in background',
+    targetPlaceholderExec: 'Task for {0}, Enter to send',
+    targetHintGui: '{0} supports launch only; click "Launch only" above',
+    targetPlaceholderGui: 'Launch-only target; click "Launch only" or pick an executable target',
+    targetHintNoEntry: 'No executable entry found ({0})', targetPlaceholderDisabled: 'This Agent is not executable',
+    cannotExecHint: '{0} is launch-only; click "Launch only" or choose an executable target',
+    needConfirm: 'Needs your confirmation', pendingApprovals: 'Pending approvals', toolRegistry: 'Tool registry', dispatchLog: 'Dispatch log',
+    noApprovals: 'No pending approvals', noDispatches: 'No dispatch records', noSessions: 'No sessions yet', noAgents: 'Click "Scan" to load local Agents',
+    approve: 'Approve', reject: 'Reject', approvedRunning: 'Approved · running', rejected: 'Rejected',
+    clarifyFoot: 'Click an option or type its number/name in chat; type "cancel" to abort; "1 and 3" selects multiple.',
+    executable: 'Executable', launchOnlyTag: 'Launch only', notExecutable: 'Unavailable',
+    selectExec: 'Use to execute', launch: 'Launch', launching: 'Launching…', enable: 'Enable', disable: 'Disable',
+    clickForModels: 'Click to view models & parameters', availableModels: 'Available models ({0}{1})',
+    timeoutLabel: 'Timeout (sec, blank = default {0})', useThisConfig: 'Use this config in chat',
+    toolLearned: 'Learned', toolApproval: 'Approval',
+    dispatchOk: 'Done', dispatchLaunched: 'Launched', dispatchError: 'Failed', dispatchKindLaunch: 'Launch',
+    tagClarify: 'Needs confirmation · options', tagLocal: 'Local-first hit', tagFallback: 'Rule fallback', tagModel: 'Self-trained model',
+    confirmDeleteSession: 'Delete this session? This cannot be undone.',
+    deleteFailed: 'Delete failed: ', unknownError: 'unknown error',
+    confirmClear: 'Clear this session\'s context? (Session stays, messages are cleared)',
+    compressFailed: 'Compact failed: ', newSessionTitle: 'New session',
+  }
+};
 const $ = id => document.getElementById(id);
+let curLang = 'zh';
+let booted = false;
+function t(key, ...args) {
+  const s = (I18N[curLang] && I18N[curLang][key]) || I18N.zh[key] || key;
+  return args.length ? s.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)] ?? '')) : s;
+}
+function applyLang(lang) {
+  curLang = lang === 'en' ? 'en' : 'zh';
+  document.documentElement.lang = curLang === 'zh' ? 'zh-CN' : 'en';
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    const k = el.getAttribute('data-i18n');
+    if (I18N[curLang][k]) el.textContent = t(k);
+  });
+  document.querySelectorAll('[data-i18n-ph]').forEach(el => {
+    const k = el.getAttribute('data-i18n-ph');
+    if (I18N[curLang][k]) el.placeholder = t(k);
+  });
+  document.querySelectorAll('[data-i18n-title]').forEach(el => {
+    const k = el.getAttribute('data-i18n-title');
+    if (I18N[curLang][k]) el.title = t(k);
+  });
+  if (typeof runtimeSettings !== 'undefined') {
+    $('autoBadge').textContent = runtimeSettings.auto_approve ? t('autoOn') : t('autoOff');
+    $('autoBadge').className = runtimeSettings.auto_approve ? 'tag' : 'tag fb';
+  }
+  if (booted) {
+    renderStream(); renderClarify(pendingClarify); renderSessions(); renderAgents();
+    renderApprovals(); renderTools(); renderDispatches(); updateTargetModel(); updateCtxInfo();
+  }
+}
+function applyUiPrefs(s) {
+  const theme = s.theme === 'dark' ? 'dark' : 'light';
+  const font = Math.min(18, Math.max(12, Number(s.font_size) || 14));
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.style.setProperty('--ui-font', font + 'px');
+  document.documentElement.dataset.hideTags = s.show_decision_tags === false ? '1' : '0';
+  try { localStorage.setItem('localagent_ui_pref', JSON.stringify({language: s.language, theme, font_size: font})); } catch (e) {}
+}
 let sessionId = null;
 let pendingClarify = null;
 let messages = [];
@@ -180,12 +370,12 @@ function renderStream() {
     let tags = '';
     if (m.role === 'assistant' && meta.intent) {
       if (meta.source === 'clarify') {
-        tags = '<span class="tag">需要你确认 · 列候选项</span>';
+        tags = `<span class="tag">${esc(t('tagClarify'))}</span>`;
       } else if (String(meta.source || '').startsWith('local')) {
-        tags = '<span class="tag">本地优先命中</span>';
+        tags = `<span class="tag">${esc(t('tagLocal'))}</span>`;
       } else {
         tags = `<span class="tag">${esc(meta.intent)}</span>` +
-               (meta.source === 'fallback' ? '<span class="tag fb">规则兜底</span>' : '<span class="tag">自训练模型</span>');
+               (meta.source === 'fallback' ? `<span class="tag fb">${esc(t('tagFallback'))}</span>` : `<span class="tag">${esc(t('tagModel'))}</span>`);
       }
     }
     return `<div class="msg ${m.role}"><div class="bubble">${esc(m.content)}</div>${tags?`<div class="meta">${tags}${esc(m.created_at||'')}</div>`:''}</div>`;
@@ -208,7 +398,7 @@ function renderClarify(p) {
       const chat = value(o) === '__explain__';
       return `<button class="opt sm" data-opt="${i + 1}" data-chat="${chat ? 1 : 0}">${i + 1}. ${esc(o.label)}${extra}</button>`;
     }).join('')}
-    <div class="foot">点选项即可继续（相当于回复它的序号）；也可以在对话框回复序号/名字；回复「取消」放弃本次操作；「1和3」可多选。</div>
+    <div class="foot">${esc(t('clarifyFoot'))}</div>
   </div>`;
   box.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => chooseOption(Number(b.dataset.opt), b.dataset.chat === '1'));
 }
@@ -229,7 +419,6 @@ async function chooseOption(n, toChat) {
     $('clarify').querySelectorAll('button').forEach(b => { b.disabled = true; });
   }
   inp.value = txt;
-  // 选项卡片点选：把序号/名字发给后端，并标记为「对上一轮待澄清问题的回答」（不是新话题）
   await send({clarify_reply: true});
 }
 async function loadSession(sid) {
@@ -244,20 +433,20 @@ async function loadSession(sid) {
 let sessionsCache = [];
 function updateCtxInfo() {
   const cur = sessionsCache.find(s => s.id === sessionId);
-  $('curSessionTitle').textContent = cur ? cur.title : '会话';
+  $('curSessionTitle').textContent = cur ? cur.title : t('session');
   const real = messages.filter(m => !(m.meta || {}).local);
   const n = real.length;
   const hasSummary = real.some(m => (m.meta || {}).compressed);
-  $('ctxInfo').textContent = !n ? '空上下文' : (hasSummary ? '上下文已压缩为摘要（原始消息已归档）' : `当前上下文 ${n} 条消息`);
+  $('ctxInfo').textContent = !n ? t('emptyContext') : (hasSummary ? t('contextCompressed') : t('contextCount', n));
 }
 async function deleteSession(sid) {
-  if (!confirm('确定删除这个会话吗？删除后不可恢复。')) return;
+  if (runtimeSettings.confirm_destructive !== false && !confirm(t('confirmDeleteSession'))) return;
   const r = await api('/v1/sessions/' + encodeURIComponent(sid), 'DELETE');
-  if (!r.deleted) { alert('删除失败：' + (r.error || '未知错误')); return; }
+  if (!r.deleted) { alert(t('deleteFailed') + (r.error || t('unknownError'))); return; }
   const rest = (sessionsCache || []).filter(s => s.id !== sid);
   if (sid === sessionId) {
     if (rest.length) await loadSession(rest[0].id);
-    else { const s = await api('/v1/sessions', 'POST', {title: '新会话'}); await loadSession(s.id); }
+    else { const s = await api('/v1/sessions', 'POST', {title: t('newSessionTitle')}); await loadSession(s.id); }
   } else {
     await renderSessions();
   }
@@ -269,9 +458,9 @@ async function renderSessions() {
     `<div class="item ${s.id===sessionId?'active':''}" data-sid="${s.id}">
        <span class="s-title" title="${esc(s.title)}">${esc(s.title)}</span>
        <span class="s-time">${esc((s.updated_at||s.created_at||'').slice(5,16))}</span>
-       <button class="s-del" data-del="${s.id}" title="删除会话">×</button>
+       <button class="s-del" data-del="${s.id}" title="${esc(t('delete'))}">×</button>
      </div>`
-  ).join('') || '<div class="empty">暂无会话</div>';
+  ).join('') || `<div class="empty">${esc(t('noSessions'))}</div>`;
   document.querySelectorAll('#sessions .item').forEach(el =>
     el.onclick = (e) => { if (e.target.closest('[data-del]')) return; loadSession(el.dataset.sid); });
   document.querySelectorAll('#sessions [data-del]').forEach(btn =>
@@ -283,42 +472,76 @@ try { agentSettings = JSON.parse(localStorage.getItem('localagent_settings') || 
 const agentConfigs = {};
 function saveSettings() { localStorage.setItem('localagent_settings', JSON.stringify(agentSettings)); }
 
-let runtimeSettings = {auto_approve:false, auto_approve_tools:false, auto_approve_agents:false, default_timeout:120};
+let runtimeSettings = {
+  language: 'zh', theme: 'light', font_size: 14, show_decision_tags: true, confirm_destructive: true,
+  auto_approve:false, auto_approve_tools:false, auto_approve_agents:false, auto_learn_skills:true,
+  web_search_enabled:true, local_first_enabled:true, result_cache_enabled:true,
+  auto_discover_agents:true, auto_compact_threshold:0, max_file_read_chars:20000, default_timeout:120
+};
+
+try {
+  const pref = JSON.parse(localStorage.getItem('localagent_ui_pref') || '{}');
+  if (pref.language) applyLang(pref.language);
+  applyUiPrefs({theme: pref.theme, font_size: pref.font_size, show_decision_tags: true});
+} catch (e) {}
 
 async function loadSettings() {
   runtimeSettings = await api('/v1/settings');
+  applyUiPrefs(runtimeSettings);
+  applyLang(runtimeSettings.language || 'zh');
   renderSettings();
 }
 function renderSettings() {
-  $('setAutoApprove').checked = !!runtimeSettings.auto_approve;
-  $('setAutoTools').checked = !!runtimeSettings.auto_approve_tools;
-  $('setAutoAgents').checked = !!runtimeSettings.auto_approve_agents;
-  $('setAutoLearn').checked = runtimeSettings.auto_learn_skills !== false;
-  if (document.activeElement !== $('setTimeout')) $('setTimeout').value = runtimeSettings.default_timeout || 120;
-  $('autoBadge').textContent = runtimeSettings.auto_approve ? '自动审批开' : '自动审批关';
-  $('autoBadge').className = runtimeSettings.auto_approve ? 'tag' : 'tag fb';
+  const s = runtimeSettings;
+  $('setLang').value = s.language || 'zh';
+  $('setTheme').value = s.theme || 'light';
+  $('setFontSize').value = String(s.font_size || 14);
+  $('setShowTags').checked = s.show_decision_tags !== false;
+  $('setConfirmDestructive').checked = s.confirm_destructive !== false;
+  $('setAutoApprove').checked = !!s.auto_approve;
+  $('setAutoTools').checked = !!s.auto_approve_tools;
+  $('setAutoAgents').checked = !!s.auto_approve_agents;
+  $('setAutoLearn').checked = s.auto_learn_skills !== false;
+  $('setWebSearch').checked = s.web_search_enabled !== false;
+  $('setLocalFirst').checked = s.local_first_enabled !== false;
+  $('setResultCache').checked = s.result_cache_enabled !== false;
+  $('setAutoDiscover').checked = s.auto_discover_agents !== false;
+  if (document.activeElement !== $('setTimeout')) $('setTimeout').value = s.default_timeout || 120;
+  if (document.activeElement !== $('setCompactThreshold')) $('setCompactThreshold').value = s.auto_compact_threshold || 0;
+  if (document.activeElement !== $('setMaxReadChars')) $('setMaxReadChars').value = s.max_file_read_chars || 20000;
+  $('autoBadge').textContent = s.auto_approve ? t('autoOn') : t('autoOff');
+  $('autoBadge').className = s.auto_approve ? 'tag' : 'tag fb';
+  applyUiPrefs(s);
   updateTargetModel();
 }
 async function saveServerSettings() {
-  runtimeSettings = await api('/v1/settings', 'POST', {
-    auto_approve: $('setAutoApprove').checked,
-    auto_approve_tools: $('setAutoTools').checked,
-    auto_approve_agents: $('setAutoAgents').checked,
-    auto_learn_skills: $('setAutoLearn').checked,
+  const patch = {
+    language: $('setLang').value, theme: $('setTheme').value, font_size: Number($('setFontSize').value),
+    show_decision_tags: $('setShowTags').checked, confirm_destructive: $('setConfirmDestructive').checked,
+    auto_approve: $('setAutoApprove').checked, auto_approve_tools: $('setAutoTools').checked,
+    auto_approve_agents: $('setAutoAgents').checked, auto_learn_skills: $('setAutoLearn').checked,
+    web_search_enabled: $('setWebSearch').checked, local_first_enabled: $('setLocalFirst').checked,
+    result_cache_enabled: $('setResultCache').checked, auto_discover_agents: $('setAutoDiscover').checked,
     default_timeout: Number($('setTimeout').value) || 120,
-  });
+    auto_compact_threshold: Number($('setCompactThreshold').value) || 0,
+    max_file_read_chars: Number($('setMaxReadChars').value) || 20000,
+  };
+  const oldLang = runtimeSettings.language;
+  runtimeSettings = await api('/v1/settings', 'POST', patch);
+  applyUiPrefs(runtimeSettings);
+  if (oldLang !== runtimeSettings.language) applyLang(runtimeSettings.language);
   renderSettings();
 }
 
 async function launchAgent(aid, btn) {
-  if (btn) { btn.disabled = true; btn.textContent = '唤起中…'; }
+  if (btn) { btn.disabled = true; btn.textContent = t('launching'); }
   try {
     const r = await api('/v1/agents/' + encodeURIComponent(aid) + '/launch', 'POST', {session_id: sessionId});
     if (r.session_id) sessionId = r.session_id;
     pushUnique(r.user_message); pushUnique(r.message);
     renderStream(); renderSessions(); renderDispatches();
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '唤起'; }
+    if (btn) { btn.disabled = false; btn.textContent = t('launch'); }
   }
 }
 
@@ -326,21 +549,21 @@ async function renderAgents() {
   const d = await api('/v1/agents');
   window.__agents = d.agents || [];
   $('agents').innerHTML = (d.agents||[]).map(a => {
-    const mode = a.can_execute ? '<span class="tag">可执行</span>'
-      : a.run_mode === 'gui' ? '<span class="tag fb">仅可唤起</span>' : '<span class="tag fb">不可执行</span>';
+    const mode = a.can_execute ? `<span class="tag">${esc(t('executable'))}</span>`
+      : a.run_mode === 'gui' ? `<span class="tag fb">${esc(t('launchOnlyTag'))}</span>` : `<span class="tag fb">${esc(t('notExecutable'))}</span>`;
     const execBtn = a.can_execute
-      ? `<button class="sm primary" data-select="${esc(a.id)}" title="设为对话框目标，在下方输入任务后执行">选用执行</button>` : '';
+      ? `<button class="sm primary" data-select="${esc(a.id)}" title="${esc(t('selectExec'))}">${esc(t('selectExec'))}</button>` : '';
     const launchBtn = a.can_launch !== false
-      ? `<button class="sm" data-launch="${esc(a.id)}" title="只打开/置前应用，不发送任务">唤起</button>` : '';
+      ? `<button class="sm" data-launch="${esc(a.id)}" title="${esc(t('launch'))}">${esc(t('launch'))}</button>` : '';
     return `<div class="card" style="padding:7px 9px">
-      <div class="row"><strong class="agent-name" data-detail="${esc(a.id)}" title="点击查看模型与参数" style="flex:1;font-size:13px;cursor:pointer">${esc(a.name)}</strong>${mode}
+      <div class="row"><strong class="agent-name" data-detail="${esc(a.id)}" title="${esc(t('clickForModels'))}" style="flex:1;font-size:13px;cursor:pointer">${esc(a.name)}</strong>${mode}
       </div>
       <div class="row" style="margin-top:6px;gap:5px">${launchBtn}${execBtn}
-        <button class="sm" data-toggle="${esc(a.id)}" data-en="${!a.enabled}" style="margin-left:auto">${a.enabled?'停用':'启用'}</button>
+        <button class="sm" data-toggle="${esc(a.id)}" data-en="${!a.enabled}" style="margin-left:auto">${a.enabled?esc(t('disable')):esc(t('enable'))}</button>
       </div>
       <div class="agent-detail" id="detail-${esc(a.id)}" style="display:none"></div>
     </div>`;
-  }).join('') || '<div class="empty">点「扫描」加载本机 Agent</div>';
+  }).join('') || `<div class="empty">${esc(t('noAgents'))}</div>`;
   document.querySelectorAll('[data-toggle]').forEach(btn =>
     btn.onclick = async () => {
       await api('/v1/agents/' + encodeURIComponent(btn.dataset.toggle) + '/toggle', 'POST', {enabled: btn.dataset.en === 'true'});
@@ -366,19 +589,19 @@ async function toggleDetail(aid) {
   const mParam = (c.params||[]).find(p => p.key === 'model');
   if (mParam && mParam.options && mParam.options.length) {
     const cur = st.model || c.default_model || mParam.default || '';
-    html += `<div class="detail-line"><label>可用模型（${c.models.length} 个${c.source?' · '+esc(c.source):''}）</label>
+    html += `<div class="detail-line"><label>${esc(t('availableModels', c.models.length, c.source ? ' · ' + c.source : ''))}</label>
       <select data-model="${esc(aid)}">${mParam.options.map(m =>
         `<option value="${esc(m)}" ${m===cur?'selected':''}>${esc(m)}</option>`).join('')}</select></div>`;
   }
   const tParam = (c.params||[]).find(p => p.key === 'timeout');
   if (tParam) {
-    html += `<div class="detail-line"><label>超时（秒，留空默认 ${esc(st.timeout || runtimeSettings.default_timeout || tParam.default)}）</label>
+    html += `<div class="detail-line"><label>${esc(t('timeoutLabel', st.timeout || runtimeSettings.default_timeout || tParam.default))}</label>
       <input type="number" data-timeout="${esc(aid)}" min="15" max="300" style="width:90px" value="${esc(st.timeout || '')}" placeholder="${esc(runtimeSettings.default_timeout || tParam.default)}" /></div>`;
   }
   html += `<div class="muted" style="margin-bottom:6px">${esc(c.notes || '')}</div>`;
   const a0 = (window.__agents || []).find(x => x.id === aid) || {};
   if (a0.can_execute) {
-    html += `<button class="sm primary" data-use="${esc(aid)}">用此配置在对话框执行</button>`;
+    html += `<button class="sm primary" data-use="${esc(aid)}">${esc(t('useThisConfig'))}</button>`;
   }
   box.innerHTML = html;
   box.style.display = 'block';
@@ -397,9 +620,9 @@ async function toggleDetail(aid) {
 function renderTargetOptions() {
   const sel = $('target');
   const prev = sel.value;
-  sel.innerHTML = '<option value="">LocalAgent（自训练模型）</option>' +
+  sel.innerHTML = `<option value="">${esc(t('localTarget'))}</option>` +
     (window.__agents || []).map(a =>
-      `<option value="${esc(a.id)}">${esc(a.name)}${a.can_execute?' · 可执行':a.run_mode==='gui'?' · 仅可唤起':' · 不可执行'}</option>`).join('');
+      `<option value="${esc(a.id)}">${esc(a.name)}${a.can_execute?esc(t('execSuffix')):a.run_mode==='gui'?esc(t('launchSuffix')):esc(t('disabledSuffix'))}</option>`).join('');
   sel.value = (prev && (window.__agents || []).some(a => a.id === prev)) ? prev : '';
   updateTargetModel();
 }
@@ -410,8 +633,8 @@ function updateTargetModel() {
   if (!a) {
     $('targetModel').textContent = '';
     lo.style.display = 'none';
-    $('targetHint').textContent = '使用自训练模型对话';
-    $('input').placeholder = '试试：算一下 1+2+3+...+100 / 我桌面有多少个文件 / 汕头美食有哪些 / 打开微信';
+    $('targetHint').textContent = t('targetHintLocal');
+    $('input').placeholder = t('inputPlaceholder');
     return;
   }
   lo.style.display = a.can_launch !== false ? '' : 'none';
@@ -420,14 +643,14 @@ function updateTargetModel() {
   $('targetModel').textContent = [st.model, (st.timeout ? st.timeout : (runtimeSettings.default_timeout || 120)) + 's'].filter(Boolean).join(' · ');
   const autoOn = runtimeSettings.auto_approve && runtimeSettings.auto_approve_agents;
   if (a.can_execute) {
-    $('targetHint').textContent = '输入内容直接交给 ' + a.name + ' 执行并回传结果' + (autoOn ? '（自动审批）' : '（需审批，后台运行）');
-    $('input').placeholder = '给 ' + a.name + ' 的任务，回车直接发送';
+    $('targetHint').textContent = t('targetHintExec', a.name, autoOn ? t('autoApproved') : t('needApproval'));
+    $('input').placeholder = t('targetPlaceholderExec', a.name);
   } else if (a.run_mode === 'gui') {
-    $('targetHint').textContent = a.name + ' 仅支持唤起，不支持直接执行；可点上方「仅唤起窗口」';
-    $('input').placeholder = '该目标仅可唤起窗口，请点「仅唤起窗口」或切换其它可执行目标';
+    $('targetHint').textContent = t('targetHintGui', a.name);
+    $('input').placeholder = t('targetPlaceholderGui');
   } else {
-    $('targetHint').textContent = '未找到可执行入口（' + (a.run_detail || '') + '）';
-    $('input').placeholder = '该 Agent 暂不可执行';
+    $('targetHint').textContent = t('targetHintNoEntry', a.run_detail || '');
+    $('input').placeholder = t('targetPlaceholderDisabled');
   }
 }
 function selectAgent(aid) {
@@ -440,34 +663,34 @@ async function renderApprovals() {
   $('approvals').innerHTML = (d.approvals||[]).map(a =>
     `<div class="approval"><div><strong>${esc(a.tool)}</strong> <span class="mono">${esc(JSON.stringify(a.args))}</span></div>
      <div class="row" style="margin-top:8px">
-       <button class="ok sm" data-ap="${a.id}" data-v="1">批准</button>
-       <button class="danger sm" data-ap="${a.id}" data-v="0">拒绝</button>
+       <button class="ok sm" data-ap="${a.id}" data-v="1">${esc(t('approve'))}</button>
+       <button class="danger sm" data-ap="${a.id}" data-v="0">${esc(t('reject'))}</button>
      </div></div>`
-  ).join('') || '<div class="empty">暂无待审批操作</div>';
+  ).join('') || `<div class="empty">${esc(t('noApprovals'))}</div>`;
   document.querySelectorAll('[data-ap]').forEach(btn =>
     btn.onclick = async () => {
       const ok = btn.dataset.v === '1';
       const card = btn.closest('.approval');
       if (card) card.querySelectorAll('button').forEach(b => { b.disabled = true; });
-      btn.textContent = ok ? '已批准·后台执行中' : '已拒绝';
+      btn.textContent = ok ? t('approvedRunning') : t('rejected');
       await api('/v1/approvals/' + btn.dataset.ap + '/decide', 'POST', {approved: ok});
       renderApprovals(); renderDispatches();
     });
 }
 async function renderTools() {
   const d = await api('/v1/tools');
-  $('tools').innerHTML = (d.tools||[]).map(t =>
-    `<div class="tool-row"><strong class="mono">${esc(t.name)}</strong> ${t.learned?'<span class="tag">已学技能</span>':''} ${t.requires_approval?'<span class="tag fb">需审批</span>':''}<br><span class="muted">${esc(t.description)}</span></div>`
+  $('tools').innerHTML = (d.tools||[]).map(t0 =>
+    `<div class="tool-row"><strong class="mono">${esc(t0.name)}</strong> ${t0.learned?`<span class="tag">${esc(t('toolLearned'))}</span>`:''} ${t0.requires_approval?`<span class="tag fb">${esc(t('toolApproval'))}</span>`:''}<br><span class="muted">${esc(t0.description)}</span></div>`
   ).join('');
 }
 async function renderDispatches() {
   const d = await api('/v1/dispatches');
-  const st = {ok:'完成', launched:'已唤起', error:'失败'};
+  const st = {ok:t('dispatchOk'), launched:t('dispatchLaunched'), error:t('dispatchError')};
   $('dispatches').innerHTML = (d.dispatches||[]).slice(0,10).map(x =>
-    `<div class="tool-row"><strong>${esc(x.agent_name)}</strong> <span class="tag ${x.status==='error'?'fb':''}">${x.kind==='launch'?'唤起':(st[x.status]||esc(x.status))}</span> · ${esc(x.created_at)}<br>` +
-    `<span class="muted">${esc(x.task.slice(0,60))}</span>` +
+    `<div class="tool-row"><strong>${esc(x.agent_name)}</strong> <span class="tag ${x.status==='error'?'fb':''}">${x.kind==='launch'?esc(t('dispatchKindLaunch')):esc(st[x.status]||x.status)}</span> · ${esc(x.created_at)}<br>` +
+    `<span class="muted">${esc((x.task||'').slice(0,60))}</span>` +
     (x.output?`<br><span class="mono muted">${esc(x.output.slice(0,120))}</span>`:'') + `</div>`
-  ).join('') || '<div class="empty">暂无调用记录</div>';
+  ).join('') || `<div class="empty">${esc(t('noDispatches'))}</div>`;
 }
 let sending = false;
 let composing = false, lastCompositionEnd = 0;
@@ -489,9 +712,8 @@ async function send(opts) {
     if (aid) {
       const a = (window.__agents || []).find(x => x.id === aid);
       if (a && !a.can_execute) {
-        // 不可直接执行的目标：提醒且不发起虚假任务
         $('input').value = text;
-        $('targetHint').textContent = a.name + ' 仅可唤起，请点目标栏「仅唤起窗口」或换「可执行」目标';
+        $('targetHint').textContent = t('cannotExecHint', a.name);
         return;
       }
       r = await api('/v1/agents/' + encodeURIComponent(aid) + '/run', 'POST',
@@ -499,7 +721,6 @@ async function send(opts) {
       sessionId = r.session_id || sessionId;
       pushUnique(r.user_message);
       pushUnique(r.message);
-      // 自动审批/异步执行下主动同步一次已有消息，后续回复由 SSE 推送
       if (r.status === 'auto_approved') {
         const mm = await api('/v1/sessions/' + sessionId + '/messages');
         (mm.messages || []).forEach(m => pushUnique(m));
@@ -510,17 +731,14 @@ async function send(opts) {
       if (opts.preset_override) payload.preset_override = opts.preset_override;
       r = await api('/v1/chat', 'POST', payload);
       sessionId = r.session_id || sessionId;
-      // HTTP 响应与 SSE 事件携带同一消息 id，按 id 去重，避免重复渲染
       pushUnique(r.user_message);
       pushUnique(r.message);
       if (r.message && (r.message.meta || {}).compressed) {
-        // 「压缩上下文」：会话已被归纳为一条摘要，重新加载
         await loadSession(sessionId);
         renderApprovals(); renderDispatches();
         return;
       }
       if (r.decision && (r.decision.source === 'clear' || (r.decision.source === 'compress' && !r.message))) {
-        // 「清空上下文」/「空上下文压缩」：会话已归零，重新加载，并把本次提示作为临时消息显示（不写入上下文）
         await loadSession(sessionId);
         if (r.reply) { messages.push({id: 'tmp_' + Date.now(), role: 'assistant', content: r.reply, meta: {local: true}}); renderStream(); }
         renderApprovals(); renderDispatches();
@@ -529,7 +747,6 @@ async function send(opts) {
     }
     renderStream();
     renderSessions(); renderApprovals(); renderDispatches();
-    // 本轮若产生了新的待澄清问题（SSE 可能先到），以服务端为准刷新右栏选项卡片
     await loadClarify();
   } finally {
     sending = false;
@@ -538,16 +755,18 @@ async function send(opts) {
 
 async function boot() {
   const info = await api('/v1/runtime/info');
-  $('modelInfo').textContent = `自训练权重 ${(info.model.weights_bytes/1e6).toFixed(2)} MB · ${info.tools_count} 个工具`;
+  $('modelInfo').textContent = t('modelInfo', (info.model.weights_bytes/1e6).toFixed(2), info.tools_count);
   await renderTools();
   await loadSettings();
   const sess = await api('/v1/sessions');
   if (sess.sessions && sess.sessions.length) await loadSession(sess.sessions[0].id);
-  else { const s = await api('/v1/sessions','POST',{title:'新会话'}); await loadSession(s.id); }
+  else { const s = await api('/v1/sessions','POST',{title: t('newSessionTitle')}); await loadSession(s.id); }
   const ag = await api('/v1/agents');
-  if (!ag.agents || !ag.agents.length) await api('/v1/agents/discover','POST',{});
+  if (runtimeSettings.auto_discover_agents !== false && (!ag.agents || !ag.agents.length)) await api('/v1/agents/discover','POST',{});
   await renderAgents();
   renderApprovals(); renderDispatches();
+  booted = true;
+  applyLang(curLang);
 
   const es = new EventSource('/v1/events');
   es.addEventListener('message', e => {
@@ -567,11 +786,17 @@ async function boot() {
   });
   es.addEventListener('settings', e => {
     const ev = JSON.parse(e.data);
-    if (ev.data) { runtimeSettings = ev.data; renderSettings(); }
+    if (ev.data) {
+      const oldLang = runtimeSettings.language;
+      runtimeSettings = ev.data;
+      applyUiPrefs(runtimeSettings);
+      if (oldLang !== runtimeSettings.language) applyLang(runtimeSettings.language);
+      renderSettings();
+    }
   });
   es.addEventListener('tools_changed', async () => {
     await renderTools();
-    try { const info = await api('/v1/runtime/info'); $('modelInfo').textContent = `自训练权重 ${(info.model.weights_bytes/1e6).toFixed(2)} MB · ${info.tools_count} 个工具`; } catch (e) {}
+    try { const info = await api('/v1/runtime/info'); $('modelInfo').textContent = t('modelInfo', (info.model.weights_bytes/1e6).toFixed(2), info.tools_count); } catch (e) {}
   });
   es.addEventListener('session_compressed', e => {
     const ev = JSON.parse(e.data);
@@ -586,17 +811,15 @@ async function boot() {
     if (ev.data && ev.data.session_id === sessionId) {
       const rest = (sessionsCache || []).filter(s => s.id !== sessionId);
       if (rest.length) await loadSession(rest[0].id);
-      else { const s = await api('/v1/sessions', 'POST', {title: '新会话'}); await loadSession(s.id); }
+      else { const s = await api('/v1/sessions', 'POST', {title: t('newSessionTitle')}); await loadSession(s.id); }
     } else { renderSessions(); }
   });
 }
 $('send').onclick = () => send();
 $('target').onchange = updateTargetModel;
-$('setAutoApprove').onchange = saveServerSettings;
-$('setAutoTools').onchange = saveServerSettings;
-$('setAutoAgents').onchange = saveServerSettings;
-$('setAutoLearn').onchange = saveServerSettings;
-$('setTimeout').onchange = saveServerSettings;
+['setLang','setTheme','setFontSize','setShowTags','setConfirmDestructive','setAutoApprove','setAutoTools',
+ 'setAutoAgents','setAutoLearn','setWebSearch','setLocalFirst','setResultCache','setAutoDiscover',
+ 'setTimeout','setCompactThreshold','setMaxReadChars'].forEach(id => { $(id).onchange = saveServerSettings; });
 // 中文输入法（IME）组合输入期间，回车用于确认候选词，不能触发发送
 const inputEl = $('input');
 inputEl.addEventListener('compositionstart', () => { composing = true; });
@@ -607,20 +830,20 @@ inputEl.addEventListener('keydown', e => {
   e.preventDefault();
   send();
 });
-$('newSession').onclick = async () => { const s = await api('/v1/sessions','POST',{title:'新会话'}); await loadSession(s.id); };
+$('newSession').onclick = async () => { const s = await api('/v1/sessions','POST',{title: t('newSessionTitle')}); await loadSession(s.id); };
 $('btnCompress').onclick = async () => {
   if (!sessionId) return;
-  if (!messages.length) { $('ctxInfo').textContent = '当前没有可压缩的上下文'; return; }
+  if (!messages.length) { $('ctxInfo').textContent = t('noContextToCompress'); return; }
   $('btnCompress').disabled = true;
   try {
     const r = await api('/v1/sessions/' + sessionId + '/compress', 'POST', {});
-    if (r.error) { alert('压缩失败：' + r.error); return; }
+    if (r.error) { alert(t('compressFailed') + r.error); return; }
     await loadSession(sessionId);
   } finally { $('btnCompress').disabled = false; }
 };
 $('btnClear').onclick = async () => {
   if (!sessionId) return;
-  if (!confirm('确定清空当前会话的上下文吗？（会话保留，消息清空）')) return;
+  if (runtimeSettings.confirm_destructive !== false && !confirm(t('confirmClear'))) return;
   await api('/v1/sessions/' + sessionId + '/clear', 'POST', {});
   await loadSession(sessionId);
 };

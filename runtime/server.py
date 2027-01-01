@@ -37,8 +37,11 @@ class Runtime:
         self.agents = AgentRegistry()
         self.settings = Settings()
         self.tools = ToolRegistry(self.agents, self.inference.info)
+        self.tools.settings = self.settings
         self.loop = AgentLoop(self.inference, self.tools, self.sessions, settings=self.settings)
         self.evolver = SkillEvolver(self.inference, self.tools)
+        self.evolver.settings = self.settings
+        self.evolver.runner.settings = self.settings
         self.tools.evolver = self.evolver
         self.evolver.register_into_tools()
         self.loop.evolver = self.evolver
@@ -46,6 +49,22 @@ class Runtime:
         self.approvals = self.loop.approvals
         self.bus = self.loop.bus
         self.evolver.bus = self.bus
+
+    def maybe_auto_compact(self, sid: Optional[str]) -> None:
+        """上下文条数超过阈值时自动压缩（0 表示关闭）。"""
+        th = int(self.settings.get().get("auto_compact_threshold") or 0)
+        if th <= 0 or not sid:
+            return
+        msgs = [m for m in self.sessions.messages(sid) if not (m.get("meta") or {}).get("local")]
+        if len(msgs) <= th:
+            return
+        msg = self.sessions.compress(sid)
+        if msg:
+            self.bus.publish("message", {"session_id": sid, "message": msg})
+            self.bus.publish("session_compressed", {
+                "session_id": sid,
+                "from_messages": (msg.get("meta") or {}).get("from_messages", 0),
+            })
 
     def append_and_publish(self, sid: str, role: str, content: str, meta: Optional[Dict] = None):
         msg = self.sessions.append(sid, role, content, meta)
@@ -200,6 +219,7 @@ class Handler(BaseHTTPRequestHandler):
                 if m.get("role") == "user" and m.get("content") == msg:
                     r["user_message"] = m
                     break
+            rt.maybe_auto_compact(r.get("session_id"))
             return self._json(r)
         if path == "/v1/sessions":
             return self._json(rt.sessions.create(body.get("title") or "新会话"), 201)

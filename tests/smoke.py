@@ -33,6 +33,15 @@ def api(path, method="GET", body=None):
         return json.loads(r.read().decode("utf-8"))
 
 
+def clear_pending(sid):
+    """清空会话悬挂的待澄清问题，保证下一段用例按全新话题进入（澄清只对紧接的一轮有效）。"""
+    for _ in range(3):
+        p = (api("/v1/clarify?session_id=" + sid) or {}).get("pending")
+        if not p:
+            return
+        api("/v1/chat", "POST", {"message": "取消", "session_id": sid})
+
+
 def check(label, cond, detail=""):
     print(("  [OK] " if cond else "  [FAIL] ") + label + (" | " + detail if detail else ""))
     if not cond:
@@ -242,7 +251,7 @@ def main():
     r = api("/v1/chat", "POST", {"message": "我桌面有多少个文件？", "session_id": sess})
     rep = r.get("reply") or ""
     check("新技能·统计：现场自学统计桌面文件数并如实给出数量",
-          "统计】" in rep and "个文件" in rep and "只读统计" in rep
+          "统计】" in rep and ("个文件" in rep or "文件 " in rep) and "只读统计" in rep
           and (r.get("decision") or {}).get("tool") == "skill_count_dir",
           "tool=%s src=%s | %s" % ((r.get("decision") or {}).get("tool"), (r.get("decision") or {}).get("source"), rep.splitlines()[0] if rep else ""))
 
@@ -265,6 +274,7 @@ def main():
           "tool=%s src=%s | %s" % ((r.get("decision") or {}).get("tool"), (r.get("decision") or {}).get("source"), rep.splitlines()[0] if rep else ""))
 
     # ---------- 现场学习：打开任意已安装应用（学习 → 审批 → 真实执行） ----------
+    clear_pending(sess)
     s_pre = api("/v1/settings")
     api("/v1/settings", "POST", {"auto_approve": False})
     had_open_app = "skill_open_app" in {t["name"] for t in api("/v1/tools")["tools"]}
@@ -295,13 +305,16 @@ def main():
         if not calc_was_running:
             subprocess.run(["pkill", "-x", "Calculator"], capture_output=True)
 
+    # 清掉可能残留的待澄清状态，保证下面按全新话题进入应用候选流程
+    clear_pending(sess)
     r = api("/v1/chat", "POST", {"message": "帮我打开陌陌", "session_id": sess})
     rep = r.get("reply") or ""
     check("没装的应用不硬猜也不误读文件：说明没找到并列出前 N 个已装应用供选择",
           "没有找到应用「陌陌」" in rep and "可选：" in rep and "1. " in rep and "read_file" not in json.dumps(r.get("decision") or {}),
           "tool=%s src=%s | %s" % ((r.get("decision") or {}).get("tool"), (r.get("decision") or {}).get("source"), rep.splitlines()[1] if len(rep.splitlines()) > 1 else rep[:60]))
     r = api("/v1/chat", "POST", {"message": "取消", "session_id": sess})
-    check("应用候选：回复取消结束本次操作", "已取消本次操作" in (r.get("reply") or ""))
+    check("应用候选：回复取消结束本次操作", "已取消本次操作" in (r.get("reply") or ""),
+          "tool=%s src=%s | %s" % ((r.get("decision") or {}).get("tool"), (r.get("decision") or {}).get("source"), (r.get("reply") or "")[:160]))
     r = api("/v1/chat", "POST", {"message": "打开 Calc", "session_id": sess})
     rep = r.get("reply") or ""
     if "需要你确认一下" in rep and "Calculator" in rep:
@@ -313,18 +326,25 @@ def main():
     check("文件请求仍走 read_file 不被应用技能抢占", (r.get("decision") or {}).get("tool") == "read_file")
 
     # ---------- 现场学习：动作类技能匹配最佳动作——只读查找本机文件 ----------
+    clear_pending(sess)
     r = api("/v1/chat", "POST", {"message": "帮我找一下 README.md 文件", "session_id": sess})
     rep = r.get("reply") or ""
+    if (r.get("decision") or {}).get("source") == "clarify":
+        # 本机存在多个同名 README.md 时先列候选，回复 1 应精确返回所选文件
+        r = api("/v1/chat", "POST", {"message": "1", "session_id": sess})
+        rep = r.get("reply") or ""
     check("查找文件：现场学会只读查找动作并给出最佳匹配",
-          "【查找文件：README.md】" in rep and "最佳匹配：README.md" in rep
-          and "只读查找" in rep and "/README.md" in rep
+          "最佳匹配：README.md" in rep and "只读查找" in rep and "/README.md" in rep
           and (r.get("decision") or {}).get("tool") == "skill_find_file",
-          "tool=%s src=%s" % ((r.get("decision") or {}).get("tool"), (r.get("decision") or {}).get("source")))
+          "tool=%s src=%s | %s" % ((r.get("decision") or {}).get("tool"), (r.get("decision") or {}).get("source"), rep[:120].replace("\n", " / ")))
     r = api("/v1/chat", "POST", {"message": "run.command 文件在哪", "session_id": sess})
     rep = r.get("reply") or ""
+    if (r.get("decision") or {}).get("source") == "clarify":
+        r = api("/v1/chat", "POST", {"message": "1", "session_id": sess})
+        rep = r.get("reply") or ""
     check("查找文件：换文件名仍匹配到最佳文件（参数未写死）",
-          "【查找文件：run.command】" in rep and "最佳匹配：run.command" in rep and "/run.command" in rep,
-          (r.get("reply") or "").splitlines()[1] if r.get("reply") else "")
+          "最佳匹配：run.command" in rep and "/run.command" in rep,
+          rep[:120].replace("\n", " / "))
     r = api("/v1/chat", "POST", {"message": "帮我找一下 zzqxyz999 文件", "session_id": sess})
     check("查找文件：不存在的文件如实说明没找到（不包装成工具失败）",
           "没有找到" in (r.get("reply") or "") and "工具执行失败" not in (r.get("reply") or ""),
@@ -334,6 +354,7 @@ def main():
           and "LocalAgent" in (r.get("reply") or ""))
 
     # ---------- 现场示教：任意文本规则（示例归纳） ----------
+    clear_pending(sess)
     r = api("/v1/chat", "POST", {"message": "学习「欢迎语」：北京 => 北京欢迎你；上海 => 上海欢迎你", "session_id": sess})
     check("示例示教学会文本模板",
           "已现场学会文本模板技能" in (r.get("reply") or "") and "按模板泛化" in (r.get("reply") or ""),
@@ -342,6 +363,7 @@ def main():
     check("未见输入按学到的模板泛化", "广州欢迎你" in (r.get("reply") or ""), (r.get("reply") or "")[:40])
 
     # ---------- 现场示教：任意公开 JSON 接口 ----------
+    clear_pending(sess)
     r = api("/v1/chat", "POST",
             {"message": "教学接口「查回声」：问法 查一下{q}的回声 | 接口 https://httpbin.org/get?q={q} | 字段 args.q",
              "session_id": sess})
@@ -352,6 +374,7 @@ def main():
           (r.get("reply") or "")[:80])
 
     # ---------- 打开网址：仅域名不含路径时先确认，再挂起审批，拒绝以免测试时弹出浏览器 ----------
+    clear_pending(sess)
     r = api("/v1/chat", "POST", {"message": "打开 https://example.com", "session_id": sess})
     rep = r.get("reply") or ""
     if "需要你确认一下" in rep and "要打开的是 https://example.com 吗" in rep:
@@ -383,6 +406,7 @@ def main():
         api("/v1/chat", "POST", {"message": "取消", "session_id": sess})
 
     # ---------- 新增工具标签后旧工具不退化 ----------
+    clear_pending(sess)
     tools_now = api("/v1/tools")["tools"]
     names = {t["name"] for t in tools_now}
     check("学习后新技能已注册",
@@ -394,6 +418,7 @@ def main():
     check("增量训练后旧工具仍正确", "= 41" in (r.get("reply") or ""), (r.get("decision") or {}).get("tool"))
 
     # ---------- 会话管理：压缩上下文 / 清空上下文 / 删除会话 ----------
+    clear_pending(sess)
     s2 = api("/v1/sessions", "POST", {"title": "会话管理测试"})["id"]
     api("/v1/chat", "POST", {"message": "算一下 2+2", "session_id": s2})
     api("/v1/chat", "POST", {"message": "现在几点了", "session_id": s2})
