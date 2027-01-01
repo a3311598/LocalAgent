@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# 本机运行时数据：会话、对话与派发日志、缓存、已学技能、Agent 扫描结果、设置
+# 这些文件包含个人使用记录与本机路径，永远不入库
+data/
+
+# 模型训练产物：首次启动时由 train/run_train.py 从零生成，不入库
+model/weights.npz
+model/vocab.json
+model/metrics.json
+model/backups/
+model/evolution_log.json
+
+# 操作系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
