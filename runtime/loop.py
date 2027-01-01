@@ -221,7 +221,7 @@ class AgentLoop:
                      "说「打开一下%s」即可用系统默认程序打开（会先走审批确认）。"
                      ) % (art_s.get("name") or "产物", art_s.get("kind") or "",
                           len(art_s.get("files") or []), names, art_s.get("dir"),
-                          os.path.splitext(os.path.basename(art_s.get("main") or "产物"))[0])
+                          art_s.get("name") or "产物")
             return self._assistant_wrap(sid, reply,
                                         {"intent": "chat", "tool": "none", "template": "none",
                                          "source": "context_artifact"})

@@ -39,10 +39,30 @@ DEFAULT_LEARNER: Dict[str, Any] = {
 
 CREATE_VERBS = ("开发", "做", "写", "生成", "创建", "制作", "搭建", "实现", "build", "create", "make", "develop", "write")
 ARTIFACT_RULES = [
+    ("game", ("网页小游戏", "小游戏", "贪吃蛇", "snake", "打砖块", "弹球", "breakout",
+              "俄罗斯方块", "tetris", "躲避", "网页游戏", "canvas游戏", "游戏")),
     ("chrome_ext", ("chrome", "浏览器插件", "浏览器扩展", "谷歌插件", "谷歌浏览器插件", "extension", "manifest", "插件", "扩展")),
-    ("html_page", ("网页", "html", "页面", "静态网站", "落地页")),
+    ("website", ("网站", "官网", "站点", "静态网站", "主页", "首页", "website", "多页面")),
+    ("gui_tool", ("gui工具", "gui", "桌面工具", "窗口工具", "界面工具", "图形界面", "桌面应用")),
+    ("html_page", ("网页", "html", "页面", "落地页")),
     ("py_script", ("python脚本", "py脚本", "脚本工具", "自动化脚本", "小工具")),
 ]
+
+# 网页小游戏子类型（纯代码模板，同一条规则支持多种玩法）
+GAME_TYPES = {
+    "snake": ("贪吃蛇", "snake", "贪食蛇"),
+    "breakout": ("打砖块", "弹球", "breakout", "砖块"),
+    "dodge": ("躲避", "躲雨", "dodge", "跑酷"),
+}
+# 域的展示名（用于技能训练模板、默认命名与产物 kind）
+DOMAIN_LABELS = {
+    "game": "网页小游戏",
+    "chrome_ext": "Chrome 插件",
+    "website": "网站",
+    "gui_tool": "GUI 工具",
+    "html_page": "网页",
+    "py_script": "Python 脚本",
+}
 
 EXT_TYPES = [
     {"value": "popup_tool", "label": "弹出面板工具（点击图标打开Popup）"},
@@ -205,11 +225,316 @@ def _build_py_script(slots: Dict[str, Any]) -> Dict[str, Any]:
     return {"files": {slug + ".py": code}, "entry": slug + ".py", "kind": "Python 脚本"}
 
 
+# ---------- 网页小游戏（HTML5 Canvas，纯静态模板组合，浏览器直接打开即玩） ----------
+
+_GAME_SHELL = (
+    '<!doctype html>\n<html lang="zh-CN">\n<head><meta charset="utf-8">'
+    '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    '<title>__NAME__</title><style>'
+    'body{font:14px system-ui;margin:0;background:#101418;color:#e8eaed;'
+    'display:flex;flex-direction:column;align-items:center;min-height:100vh}'
+    'h1{font-size:18px;margin:14px 0 4px}p.tip{color:#9aa0a6;margin:2px 0 10px}'
+    '#stage{background:#1a1f26;border-radius:8px;touch-action:none}'
+    '#hud{display:flex;gap:18px;margin:8px 0}'
+    'button{padding:6px 16px;margin-bottom:14px;border:0;border-radius:6px;cursor:pointer}'
+    '</style></head>\n<body>\n<h1>__NAME__</h1>\n<p class="tip">__FEATURE__</p>\n'
+    '<div id="hud"><span>得分：<b id="score">0</b></span><span>最高：<b id="best">0</b></span></div>\n'
+    '<canvas id="stage" width="__W__" height="__H__"></canvas>\n'
+    '<button id="restart">重新开始</button>\n'
+    '<script>\n__GAME__\n</script>\n</body>\n</html>\n'
+)
+
+
+def _game_snake_code() -> str:
+    return (
+        'const cv = document.getElementById("stage"), ctx = cv.getContext("2d");\n'
+        'const G = 20, W = cv.width / G, H = cv.height / G;\n'
+        'let snake, dir, food, score, best = 0, dead, timer;\n'
+        'const scoreEl = document.getElementById("score"), bestEl = document.getElementById("best");\n'
+        'function spawn() { food = {x: Math.floor(Math.random() * W), y: Math.floor(Math.random() * H)}; }\n'
+        'function reset() {\n'
+        '  snake = [{x: 8, y: 8}, {x: 7, y: 8}, {x: 6, y: 8}]; dir = {x: 1, y: 0};\n'
+        '  score = 0; dead = false; spawn(); draw();\n'
+        '  clearInterval(timer); timer = setInterval(step, 110);\n'
+        '}\n'
+        'function step() {\n'
+        '  if (dead) return;\n'
+        '  const head = {x: snake[0].x + dir.x, y: snake[0].y + dir.y};\n'
+        '  if (head.x < 0 || head.y < 0 || head.x >= W || head.y >= H\n'
+        '      || snake.some((s) => s.x === head.x && s.y === head.y)) {\n'
+        '    dead = true; clearInterval(timer); draw(); return;\n'
+        '  }\n'
+        '  snake.unshift(head);\n'
+        '  if (head.x === food.x && head.y === food.y) {\n'
+        '    score += 10; scoreEl.textContent = score;\n'
+        '    if (score > best) { best = score; bestEl.textContent = best; }\n'
+        '    spawn();\n'
+        '  } else { snake.pop(); }\n'
+        '  draw();\n'
+        '}\n'
+        'function draw() {\n'
+        '  ctx.fillStyle = "#1a1f26"; ctx.fillRect(0, 0, cv.width, cv.height);\n'
+        '  ctx.fillStyle = "#e8b339"; ctx.fillRect(food.x * G + 2, food.y * G + 2, G - 4, G - 4);\n'
+        '  snake.forEach((s, i) => { ctx.fillStyle = i ? "#3fae6a" : "#7ee08c"; ctx.fillRect(s.x * G + 1, s.y * G + 1, G - 2, G - 2); });\n'
+        '  if (dead) {\n'
+        '    ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(0, 0, cv.width, cv.height);\n'
+        '    ctx.fillStyle = "#fff"; ctx.font = "22px system-ui"; ctx.textAlign = "center";\n'
+        '    ctx.fillText("游戏结束，得分 " + score, cv.width / 2, cv.height / 2);\n'
+        '  }\n'
+        '}\n'
+        'document.addEventListener("keydown", (e) => {\n'
+        '  const k = e.key;\n'
+        '  if (k === "ArrowUp" && dir.y !== 1) dir = {x: 0, y: -1};\n'
+        '  if (k === "ArrowDown" && dir.y !== -1) dir = {x: 0, y: 1};\n'
+        '  if (k === "ArrowLeft" && dir.x !== 1) dir = {x: -1, y: 0};\n'
+        '  if (k === "ArrowRight" && dir.x !== -1) dir = {x: 1, y: 0};\n'
+        '  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(k)) e.preventDefault();\n'
+        '});\n'
+        'document.getElementById("restart").addEventListener("click", reset);\n'
+        'reset();\n'
+    )
+
+
+def _game_breakout_code() -> str:
+    return (
+        'const cv = document.getElementById("stage"), ctx = cv.getContext("2d");\n'
+        'let paddle, ball, bricks, score, best = 0, dead, win, raf;\n'
+        'const scoreEl = document.getElementById("score"), bestEl = document.getElementById("best");\n'
+        'function reset() {\n'
+        '  paddle = {w: 80, h: 10, x: cv.width / 2 - 40};\n'
+        '  ball = {x: cv.width / 2, y: cv.height - 40, dx: 3, dy: -3, r: 6};\n'
+        '  bricks = [];\n'
+        '  for (let r = 0; r < 4; r++) for (let c = 0; c < 8; c++)\n'
+        '    bricks.push({x: 12 + c * 48, y: 30 + r * 22, w: 42, h: 16, hit: false});\n'
+        '  score = 0; dead = false; win = false;\n'
+        '  scoreEl.textContent = 0; cancelAnimationFrame(raf); loop();\n'
+        '}\n'
+        'function loop() {\n'
+        '  ctx.fillStyle = "#1a1f26"; ctx.fillRect(0, 0, cv.width, cv.height);\n'
+        '  ctx.fillStyle = "#4f8ef7"; ctx.fillRect(paddle.x, cv.height - 16, paddle.w, paddle.h);\n'
+        '  ball.x += ball.dx; ball.y += ball.dy;\n'
+        '  if (ball.x < ball.r || ball.x > cv.width - ball.r) ball.dx *= -1;\n'
+        '  if (ball.y < ball.r) ball.dy *= -1;\n'
+        '  if (ball.y > cv.height - 20 - ball.r && ball.x > paddle.x && ball.x < paddle.x + paddle.w) {\n'
+        '    ball.dy = -Math.abs(ball.dy); ball.dx += ((ball.x - (paddle.x + paddle.w / 2)) / paddle.w) * 2;\n'
+        '  }\n'
+        '  ctx.fillStyle = "#e8eaed";\n'
+        '  ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2); ctx.fill();\n'
+        '  for (const b of bricks) {\n'
+        '    if (b.hit) continue;\n'
+        '    ctx.fillStyle = "#e8734f"; ctx.fillRect(b.x, b.y, b.w, b.h);\n'
+        '    if (ball.x > b.x && ball.x < b.x + b.w && ball.y > b.y && ball.y < b.y + b.h) {\n'
+        '      b.hit = true; ball.dy *= -1; score += 10;\n'
+        '      scoreEl.textContent = score;\n'
+        '      if (score > best) { best = score; bestEl.textContent = best; }\n'
+        '    }\n'
+        '  }\n'
+        '  if (bricks.every((b) => b.hit)) { win = true; }\n'
+        '  if (ball.y > cv.height) { dead = true; }\n'
+        '  if (dead || win) {\n'
+        '    ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(0, 0, cv.width, cv.height);\n'
+        '    ctx.fillStyle = "#fff"; ctx.font = "22px system-ui"; ctx.textAlign = "center";\n'
+        '    ctx.fillText(win ? "通关！得分 " + score : "游戏结束，得分 " + score, cv.width / 2, cv.height / 2);\n'
+        '    return;\n'
+        '  }\n'
+        '  raf = requestAnimationFrame(loop);\n'
+        '}\n'
+        'document.addEventListener("keydown", (e) => {\n'
+        '  if (e.key === "ArrowLeft") paddle.x = Math.max(0, paddle.x - 24);\n'
+        '  if (e.key === "ArrowRight") paddle.x = Math.min(cv.width - paddle.w, paddle.x + 24);\n'
+        '  if (["ArrowLeft", "ArrowRight"].includes(e.key)) e.preventDefault();\n'
+        '});\n'
+        'document.addEventListener("mousemove", (e) => {\n'
+        '  const rect = cv.getBoundingClientRect();\n'
+        '  paddle.x = Math.max(0, Math.min(cv.width - paddle.w, e.clientX - rect.left - paddle.w / 2));\n'
+        '});\n'
+        'document.getElementById("restart").addEventListener("click", reset);\n'
+        'reset();\n'
+    )
+
+
+def _game_dodge_code() -> str:
+    return (
+        'const cv = document.getElementById("stage"), ctx = cv.getContext("2d");\n'
+        'let player, drops, score, best = 0, dead, raf, tick;\n'
+        'const scoreEl = document.getElementById("score"), bestEl = document.getElementById("best");\n'
+        'function reset() {\n'
+        '  player = {x: cv.width / 2 - 15, w: 30, h: 14};\n'
+        '  drops = []; score = 0; dead = false; tick = 0;\n'
+        '  scoreEl.textContent = 0; cancelAnimationFrame(raf); loop();\n'
+        '}\n'
+        'function loop() {\n'
+        '  ctx.fillStyle = "#1a1f26"; ctx.fillRect(0, 0, cv.width, cv.height);\n'
+        '  tick++;\n'
+        '  if (tick % 18 === 0) drops.push({x: Math.random() * (cv.width - 10), y: -10, s: 2 + Math.random() * 3});\n'
+        '  ctx.fillStyle = "#7ee08c"; ctx.fillRect(player.x, cv.height - 20, player.w, player.h);\n'
+        '  ctx.fillStyle = "#f2635f";\n'
+        '  for (const d of drops) {\n'
+        '    d.y += d.s; ctx.fillRect(d.x, d.y, 8, 8);\n'
+        '    if (d.y > cv.height - 22 && d.x > player.x && d.x < player.x + player.w) dead = true;\n'
+        '  }\n'
+        '  drops = drops.filter((d) => d.y < cv.height);\n'
+        '  if (tick % 6 === 0 && !dead) {\n'
+        '    score += 1; scoreEl.textContent = score;\n'
+        '    if (score > best) { best = score; bestEl.textContent = best; }\n'
+        '  }\n'
+        '  if (dead) {\n'
+        '    ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(0, 0, cv.width, cv.height);\n'
+        '    ctx.fillStyle = "#fff"; ctx.font = "22px system-ui"; ctx.textAlign = "center";\n'
+        '    ctx.fillText("坚持了 " + score + " 分，得分 " + score, cv.width / 2, cv.height / 2);\n'
+        '    return;\n'
+        '  }\n'
+        '  raf = requestAnimationFrame(loop);\n'
+        '}\n'
+        'document.addEventListener("keydown", (e) => {\n'
+        '  if (e.key === "ArrowLeft") player.x = Math.max(0, player.x - 22);\n'
+        '  if (e.key === "ArrowRight") player.x = Math.min(cv.width - player.w, player.x + 22);\n'
+        '  if (["ArrowLeft", "ArrowRight"].includes(e.key)) e.preventDefault();\n'
+        '});\n'
+        'document.getElementById("restart").addEventListener("click", reset);\n'
+        'reset();\n'
+    )
+
+
+def _build_game(slots: Dict[str, Any]) -> Dict[str, Any]:
+    name = str(slots.get("name") or "网页小游戏").strip()
+    feature = str(slots.get("feature") or "用键盘方向键操作，拿到更高分").strip()
+    gtype = str(slots.get("game_type") or "snake")
+    code = {"snake": _game_snake_code, "breakout": _game_breakout_code, "dodge": _game_dodge_code}[gtype]()
+    kind = {"snake": "贪吃蛇小游戏", "breakout": "打砖块小游戏", "dodge": "躲避小游戏"}[gtype]
+    html = (_GAME_SHELL
+            .replace("__NAME__", name)
+            .replace("__FEATURE__", feature)
+            .replace("__W__", "480" if gtype != "snake" else "400")
+            .replace("__H__", "360" if gtype != "snake" else "400")
+            .replace("__GAME__", code))
+    return {"files": {"index.html": html}, "entry": "index.html", "kind": kind}
+
+
+# ---------- 多文件网站（HTML + CSS + JS 分离） ----------
+
+def _build_website(slots: Dict[str, Any]) -> Dict[str, Any]:
+    name = str(slots.get("name") or "我的网站").strip()
+    feature = str(slots.get("feature") or name).strip()
+    slug = _slug(name)
+    index = (
+        '<!doctype html>\n<html lang="zh-CN">\n<head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<link rel="stylesheet" href="css/style.css"><title>__NAME__</title></head>\n<body>\n'
+        '<header><nav><a class="logo" href="index.html">__NAME__</a>'
+        '<a href="index.html">首页</a><a href="about.html">关于</a></nav></header>\n'
+        '<main><section class="hero"><h1>__NAME__</h1><p>__FEATURE__</p>'
+        '<button id="cta">了解更多</button><p id="ctaOut" class="hidden">这是一个纯本地静态网站示例：'
+        'HTML / CSS / JS 分离，无任何外部依赖，直接打开 index.html 或用任意静态服务器托管。</p></section>\n'
+        '<section class="cards"><div class="card"><h3>简单</h3><p>单目录结构，即开即用。</p></div>'
+        '<div class="card"><h3>离线</h3><p>全部资源本地加载，不请求任何外部服务。</p></div>'
+        '<div class="card"><h3>可扩展</h3><p>在 js/main.js 中继续添加你的逻辑。</p></div></section></main>\n'
+        '<footer>© <span id="year"></span> __NAME__</footer>\n'
+        '<script src="js/main.js"></script>\n</body>\n</html>\n'
+    ).replace("__NAME__", name).replace("__FEATURE__", feature)
+    about = (
+        '<!doctype html>\n<html lang="zh-CN">\n<head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<link rel="stylesheet" href="css/style.css"><title>关于 · __NAME__</title></head>\n<body>\n'
+        '<header><nav><a class="logo" href="index.html">__NAME__</a>'
+        '<a href="index.html">首页</a><a href="about.html">关于</a></nav></header>\n'
+        '<main><h1>关于本站</h1><p>__FEATURE__</p>'
+        '<p>本页由 LocalAgent 纯代码 RSI 自合成生成，样式与脚本见 css/style.css 与 js/main.js。</p></main>\n'
+        '<footer>© <span id="year"></span> __NAME__</footer>\n'
+        '<script src="js/main.js"></script>\n</body>\n</html>\n'
+    ).replace("__NAME__", name).replace("__FEATURE__", feature)
+    css = (
+        ':root{--bg:#f6f7f9;--panel:#fff;--text:#1f2328;--accent:#4f6ef7;--line:#e3e6ea}\n'
+        '*{box-sizing:border-box}body{margin:0;font:16px/1.7 system-ui;background:var(--bg);color:var(--text)}\n'
+        'header{background:var(--panel);border-bottom:1px solid var(--line)}\n'
+        'nav{max-width:880px;margin:0 auto;padding:14px 20px;display:flex;gap:18px;align-items:center}\n'
+        '.logo{font-weight:700;color:var(--accent);text-decoration:none;margin-right:auto}\n'
+        'nav a{text-decoration:none;color:var(--text)}\n'
+        'main{max-width:880px;margin:0 auto;padding:40px 20px}\n'
+        '.hero{text-align:center;padding:30px 0}.hero h1{margin:0 0 8px;font-size:32px}\n'
+        '#cta{background:var(--accent);color:#fff;border:0;padding:10px 22px;border-radius:8px;cursor:pointer}\n'
+        '.hidden{display:none}.hidden.show{display:block}\n'
+        '.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:30px}\n'
+        '.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px}\n'
+        'footer{text-align:center;color:#888;padding:20px}\n'
+    )
+    js = (
+        'document.getElementById("year").textContent = new Date().getFullYear();\n'
+        'const cta = document.getElementById("cta");\n'
+        'if (cta) {\n'
+        '  cta.addEventListener("click", () => {\n'
+        '    document.getElementById("ctaOut").classList.toggle("show");\n'
+        '  });\n'
+        '}\n'
+    )
+    return {"files": {"index.html": index, "about.html": about,
+                      "css/style.css": css, "js/main.js": js},
+            "entry": "index.html", "kind": "静态网站（多文件）"}
+
+
+# ---------- GUI 桌面工具（tkinter，生成后可用系统 Python 直接运行） ----------
+
+def _build_gui_tool(slots: Dict[str, Any]) -> Dict[str, Any]:
+    name = str(slots.get("name") or "我的GUI工具").strip()
+    feature = str(slots.get("feature") or name).strip()
+    slug = _slug(name).replace("-", "_")
+    code = (
+        '#!/usr/bin/env python3\n'
+        '# -*- coding: utf-8 -*-\n'
+        '"""__NAME__ —— __FEATURE__\n\n'
+        '由 LocalAgent 纯代码 RSI 自合成生成；仅使用 Python 标准库 tkinter，\n'
+        '运行方式：python3 __SLUG__.py（无需安装第三方依赖，不联网）。"""\n'
+        'import tkinter as tk\n\n\n'
+        'class App:\n'
+        '    def __init__(self, root: tk.Tk) -> None:\n'
+        '        self.root = root\n'
+        '        root.title("__NAME__")\n'
+        '        root.geometry("560x420")\n'
+        '        tk.Label(root, text="__FEATURE__", wraplength=520, justify="left").pack(pady=(14, 8), padx=14)\n'
+        '        row = tk.Frame(root)\n'
+        '        row.pack(fill="x", padx=14)\n'
+        '        self.entry = tk.Entry(row)\n'
+        '        self.entry.pack(side="left", fill="x", expand=True)\n'
+        '        tk.Button(row, text="执行", command=self.on_run).pack(side="left", padx=(8, 0))\n'
+        '        self.log = tk.Text(root, height=18, state="disabled")\n'
+        '        self.log.pack(fill="both", expand=True, padx=14, pady=10)\n'
+        '        tk.Button(root, text="退出", command=root.destroy).pack(pady=(0, 10))\n\n'
+        '    def on_run(self) -> None:\n'
+        '        text = self.entry.get().strip()\n'
+        '        if not text:\n'
+        '            text = "（请先输入内容）"\n'
+        '        self.log.configure(state="normal")\n'
+        '        self.log.insert("end", "已处理：%s\\n" % text)\n'
+        '        self.log.see("end")\n'
+        '        self.log.configure(state="disabled")\n'
+        '        self.entry.delete(0, "end")\n\n\n'
+        'if __name__ == "__main__":\n'
+        '    root = tk.Tk()\n'
+        '    App(root)\n'
+        '    root.mainloop()\n'
+    ).replace("__NAME__", name).replace("__FEATURE__", feature).replace("__SLUG__", slug)
+    return {"files": {slug + ".py": code}, "entry": slug + ".py",
+            "kind": "GUI 工具（tkinter，本地运行）"}
+
+
 BUILDERS = {
+    "game": _build_game,
     "chrome_ext": _build_chrome_ext,
+    "website": _build_website,
+    "gui_tool": _build_gui_tool,
     "html_page": _build_html_page,
     "py_script": _build_py_script,
 }
+
+
+def _py_syntax_ok(code: str) -> bool:
+    """静态语法校验（ast 解析，不执行生成的代码）。"""
+    try:
+        import ast
+        ast.parse(code)
+        return True
+    except Exception:
+        return False
 
 
 def verify_artifact(domain: str, slots: Dict[str, Any]) -> Dict[str, Any]:
@@ -219,6 +544,10 @@ def verify_artifact(domain: str, slots: Dict[str, Any]) -> Dict[str, Any]:
     probe_a.update({"name": "RSI验证A", "feature": "功能A示例", "ext_type": "popup_tool"})
     probe_b = dict(slots)
     probe_b.update({"name": "RSI验证B", "feature": "功能B示例", "ext_type": "tab_manager"})
+    if domain == "game":
+        # 游戏子类型也是参数：两种玩法必须产出不同的可玩实现，防止单一写死
+        probe_a["game_type"] = "snake"
+        probe_b["game_type"] = "breakout"
     out_a = builder(probe_a)
     out_b = builder(probe_b)
     if out_a["files"] == out_b["files"]:
@@ -230,7 +559,7 @@ def verify_artifact(domain: str, slots: Dict[str, Any]) -> Dict[str, Any]:
         for fn, content in files.items():
             if ".." in fn or os.path.isabs(fn):
                 raise ValueError("非法文件路径")
-            if len(content) > 20000:
+            if len(content) > 30000:
                 raise ValueError("单个产物文件过大")
             if any(bad in content for bad in ("eval(", "new Function(", "os.system(", "subprocess.")):
                 raise ValueError("产物包含禁止的动态执行调用")
@@ -240,6 +569,24 @@ def verify_artifact(domain: str, slots: Dict[str, Any]) -> Dict[str, Any]:
                     raise ValueError("manifest.json 缺少 MV3 必填字段")
             if fn.endswith(".js") and not _balanced(content):
                 raise ValueError("JS 括号不配对：" + fn)
+            if fn.endswith(".html"):
+                if "<script" not in content and domain in ("game", "chrome_ext", "website"):
+                    raise ValueError("HTML 缺少脚本引用：" + fn)
+                for tag in ("html", "head", "body"):
+                    if ("<" + tag) not in content:
+                        raise ValueError("HTML 缺少 <" + tag + ">：" + fn)
+                if domain == "game":
+                    m = re.search(r"<script>\n(.*)\n</script>", content, re.S)
+                    if not (m and _balanced(m.group(1))):
+                        raise ValueError("游戏内联脚本括号不配对：" + fn)
+        if domain == "website" and not {"css/style.css", "js/main.js"} <= set(files):
+            raise ValueError("网站产物缺少 css/style.css 或 js/main.js")
+        if domain == "game" and "<canvas" not in out["entry"] and "<canvas" not in files[out["entry"]]:
+            raise ValueError("游戏产物缺少 <canvas> 画布")
+        if domain in ("gui_tool", "py_script") and not _py_syntax_ok(files[out["entry"]]):
+            raise ValueError("Python 产物语法校验未通过：" + out["entry"])
+        if domain == "gui_tool" and "tkinter" not in files[out["entry"]]:
+            raise ValueError("GUI 工具未使用 tkinter 标准库")
     return {"verified": True, "probes": 2, "files": len(out_a["files"]), "kind": out_a["kind"]}
 
 
@@ -270,13 +617,20 @@ class TaskAnalyzer:
             m = re.search(r"(?:叫|名为|名称[是为]?)\s*([^\s，,。；;]{1,30})", t)
             if m:
                 slots["name"] = m.group(1).strip()
-        for et in EXT_TYPES:
-            kw = {"popup_tool": ("弹出", "popup", "面板"), "page_note": ("笔记", "备注"),
-                  "tab_manager": ("标签", "tab"), "quick_search": ("搜索", "选中"),
-                  "content_blocker": ("广告", "拦截", "隐藏")}[et["value"]]
-            if any(k in low for k in kw):
-                slots["ext_type"] = et["value"]
-                break
+        # 网页小游戏子类型（多种玩法各有独立模板）
+        if domain == "game":
+            for gt, kws in GAME_TYPES.items():
+                if any(k in low for k in kws):
+                    slots["game_type"] = gt
+                    break
+        if domain == "chrome_ext":
+            for et in EXT_TYPES:
+                kw = {"popup_tool": ("弹出", "popup", "面板"), "page_note": ("笔记", "备注"),
+                      "tab_manager": ("标签", "tab"), "quick_search": ("搜索", "选中"),
+                      "content_blocker": ("广告", "拦截", "隐藏")}[et["value"]]
+                if any(k in low for k in kw):
+                    slots["ext_type"] = et["value"]
+                    break
         m = re.search(r"(?:功能[是为]?|实现|用来)\s*([^，,。；;]{2,60})", t)
         if m:
             slots["feature"] = m.group(1).strip()
@@ -351,9 +705,12 @@ class RecursiveSelfImprover:
             os.makedirs(d, exist_ok=True)
             written = []
             for fn, content in files.items():
-                if ".." in fn or os.path.isabs(fn) or len(str(content)) > 20000:
+                if ".." in fn or os.path.isabs(fn) or len(str(content)) > 30000:
                     raise ValueError("非法产物文件：" + str(fn))
                 fp = os.path.join(d, fn)
+                parent = os.path.dirname(fp)
+                if parent:
+                    os.makedirs(parent, exist_ok=True)  # 支持网站类产物的 css/ js/ 子目录
                 with open(fp, "w", encoding="utf-8") as f:
                     f.write(str(content))
                 written.append(fp)
@@ -378,7 +735,10 @@ class RecursiveSelfImprover:
 
     # 「不要一直问我」时的兜底默认值（纯代码内置，不联网猜测）
     _DEFAULT_FEATURES = {
+        "game": ("网页小游戏", "用键盘方向键操作，吃到目标加分、碰到危险结束并显示得分，可随时重新开始"),
         "chrome_ext": ("我的Chrome插件", "工具栏弹出面板：展示名称与说明，提供一个可直接点击的基础交互按钮"),
+        "website": ("我的网站", "首页 + 关于页的多文件静态网站：HTML/CSS/JS 分离，导航与卡片布局，直接打开即用"),
+        "gui_tool": ("我的GUI工具", "tkinter 桌面窗口：输入框 + 执行按钮 + 日志区，python3 直接运行，不联网"),
         "html_page": ("我的网页", "单文件网页：浏览器直接打开即可使用，界面简洁、带基本交互与使用说明"),
         "py_script": ("我的脚本", "单文件脚本：命令行直接运行并输出结果"),
     }
@@ -390,6 +750,8 @@ class RecursiveSelfImprover:
         slots.setdefault("feature", feature)
         if domain == "chrome_ext":
             slots.setdefault("ext_type", "popup_tool")
+        if domain == "game":
+            slots.setdefault("game_type", "snake")
 
     def _ask_slot(self, sid: str, slot: str, slots: Dict[str, Any]) -> Dict[str, Any]:
         question, options = SLOT_QUESTIONS[slot]
@@ -437,9 +799,11 @@ class RecursiveSelfImprover:
         t = re.sub(r"直接(帮我|帮忙|做|生成|写|开发|创建|搞)?", "", t)
         t = re.sub(r"(?:请|帮我|帮忙)", "", t)
         t = t.strip(" ，,。.！!？?：:、")
-        t = re.sub(r"^(?:生成一个|开发一个|创建一个|写一个|做一个|搞一个|做个|写个|生成|开发|创建|做|写|搞|来一个)+", "", t)
-        t = re.sub(r"^(?:一个|一款|个|款)", "", t)
-        t = t.strip(" ，,。.！!？?：:、")
+        t = re.sub(r"^(?:生成一个|开发一个|创建一个|写一个|做一个|搞一个|搭建一个|制作一个|实现一个|来一个"
+                   r"|做个|写个|搞个|来个|生成个|生成|开发|创建|做|写|搞|搭建|制作|实现)+", "", t)
+        t = re.sub(r"^(?:一个|一款)", "", t)
+        t = re.sub(r"[，,].*$", "", t)  # 去掉功能子句
+        t = re.sub(r"(?:保存到|输出到|放在|目录[是为]?)\s*\S*$", "", t).strip(" ，,。.！!？?：:、")
         if 2 <= len(t) <= 16:
             return t
         return ""
@@ -511,18 +875,25 @@ class RecursiveSelfImprover:
 
         # 1) 纯代码自训练：把这次自合成的新技能写进最小 LLM 的 tool 头
         tool_label = "skill_rsi_" + domain
-        templates = (
-            ["开发谷歌浏览器插件", "开发Chrome插件", "帮我写一个浏览器插件",
-             "生成一个Chrome扩展", "创建一个谷歌插件", "做个浏览器插件"]
-            if domain == "chrome_ext" else
-            ["生成一个%s" % domain, "帮我写一个%s" % domain, "创建%s" % domain]
-        )
+        label = DOMAIN_LABELS.get(domain, domain)
+        _PHRASES = {
+            "game": ["做一个网页小游戏", "帮我写一个贪吃蛇小游戏", "生成一个打砖块游戏",
+                     "开发一个躲避小游戏", "做个snake游戏", "写一个网页游戏"],
+            "chrome_ext": ["开发谷歌浏览器插件", "开发Chrome插件", "帮我写一个浏览器插件",
+                           "生成一个Chrome扩展", "创建一个谷歌插件", "做个浏览器插件"],
+            "website": ["帮我搭建一个网站", "生成一个静态网站", "做一个多页面官网",
+                        "创建一个个人主页网站", "写一个网站"],
+            "gui_tool": ["开发一个GUI工具", "帮我写一个桌面小工具", "做一个图形界面工具",
+                         "创建一个窗口应用", "写一个GUI程序"],
+            "html_page": ["生成一个网页", "帮我写一个页面", "创建一个落地页"],
+            "py_script": ["写一个python脚本", "帮我做一个自动化脚本", "生成一个小工具脚本"],
+        }
+        templates = list(_PHRASES.get(domain) or ["生成一个%s" % label, "帮我写一个%s" % label])
         train_texts = list(templates)
         if slots.get("orig"):
             train_texts.append(slots["orig"])
         train_texts = [x for x in dict.fromkeys(train_texts) if x.strip()]
-        holdout_texts = ["请帮我开发一个%s" % ("Chrome 插件" if domain == "chrome_ext" else domain),
-                         "写一个%s给我" % ("浏览器扩展" if domain == "chrome_ext" else domain)]
+        holdout_texts = ["请帮我开发一个%s" % label, "写一个%s给我" % label]
         learner = dict(self.meta["learner"])
         train_rep = self.evolver.evolve_model(tool_label, train_texts, holdout_texts,
                                               persist_replay=True, learner=learner)
@@ -530,7 +901,13 @@ class RecursiveSelfImprover:
             "tool_name": tool_label, "description": "RSI 自合成的%s生成技能" % out["kind"],
             "blueprint_id": "rsi_composed_" + domain, "param_kind": "rsi_artifact",
             "default_args": {"domain": domain}, "test_args": [{"domain": domain}],
-            "cache_ttl": 0, "keywords": ["插件", "扩展", "网页", "脚本", "开发", "生成"],
+            "cache_ttl": 0,
+            "keywords": {"game": ["小游戏", "游戏", "贪吃蛇", "打砖块", "躲避", "snake", "tetris"],
+                         "chrome_ext": ["插件", "扩展", "chrome", "浏览器"],
+                         "website": ["网站", "官网", "站点", "主页"],
+                         "gui_tool": ["gui", "桌面工具", "窗口", "图形界面"],
+                         "html_page": ["网页", "页面", "html"],
+                         "py_script": ["脚本", "小工具"]}.get(domain, ["开发", "生成"]),
             "exclude_any": [], "pipeline": [], "verify": {},
             "requires_approval": True, "local_first": False, "resource": "pure_code",
             "required_args": [], "override_tools": [], "slot_pool": [],
