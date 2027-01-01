@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
 import re
 import threading
@@ -160,6 +161,26 @@ class AgentLoop:
                 decision = {"intent": "tool", "tool": teach_rep.get("tool_name") or "none",
                             "template": "none", "source": "teach"}
                 return self._assistant_wrap(sid, reply, decision)
+
+        # 0.6) 纯代码 RSI 元层：自合成产物技能、自生成需求澄清、自改进训练超参
+        # 完全离线，不调用任何其它智能体或外部 API
+        rsi = getattr(self, "rsi", None)
+        if rsi is not None:
+            try:
+                rsi_r = rsi.route(user_text, sid, loop=self)
+            except Exception as e:
+                rsi_r = {"status": "ok", "session_id": sid,
+                         "reply": "RSI 自合成未通过（未写入技能或文件）：%s" % e,
+                         "decision": {"intent": "tool", "tool": "rsi_build",
+                                      "template": "none", "source": "rsi_error"}}
+            if rsi_r is not None:
+                if rsi_r.get("status") in ("pending_approval", "auto_approved"):
+                    return rsi_r
+                if rsi_r.get("status") == "clarify" and rsi_r.get("decision", {}).get("source") == "rsi_clarify":
+                    self.bus.publish("clarify", {"session_id": sid, "question": rsi_r.get("reply")})
+                return self._assistant_wrap(sid, rsi_r.get("reply") or "",
+                                           rsi_r.get("decision") or {"intent": "tool", "tool": "rsi_build",
+                                                                     "template": "none", "source": "rsi"})
 
         learn_prefix = re.match(r"^\s*(?:请|帮我|帮忙)?\s*(?:学习|学会|教我)(?:一下|一个|一项|新技能)?\s*[:：]?\s*(.+)$", user_text)
 
@@ -605,8 +626,11 @@ class AgentLoop:
             if len(body) > 1200:
                 body = body[:1200] + "\n...（已截断）"
             return "文件 %s 内容：\n%s" % (r["path"], body)
-        if tool == "system_health":
+        if tool == "system_health" or tool == "rsi_state":
             return r["text"]
+        if tool == "rsi_build":
+            return "RSI 自合成产物已写入 %s，共 %d 个文件：%s" % (
+                r["dir"], r["count"], "、".join(os.path.basename(x) for x in r["files"]))
         spec = self.tools.get(tool) or {}
         if spec.get("learned") and isinstance(r, dict) and "text" in r:
             ttl = int(spec.get("cache_ttl") or 0)

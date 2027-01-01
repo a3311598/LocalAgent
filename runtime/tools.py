@@ -76,6 +76,8 @@ class ToolRegistry:
         self._reg("list_dir", "列出目录内容（仅限用户目录）", ["path"], False, self._list_dir)
         self._reg("read_file", "读取文本文件（上限可在设置中调整，仅限用户目录或项目目录）", ["path"], False, self._read_file)
         self._reg("system_info", "查看本机与运行时基础信息", [], False, self._system_info)
+        self._reg("rsi_state", "查看纯代码 RSI 元层代次、自合成规则与自改进训练策略", [], False,
+                  self._rsi_state, "rsi")
         self._reg("system_health", "只读系统健康体检（CPU/内存/Swap/磁盘/电池/网络/端口，不调用本地模型）",
                   [], False, self._system_health, "system")
         self._reg("echo", "原样回显文本", ["text"], False, self._echo)
@@ -163,6 +165,20 @@ class ToolRegistry:
             "model": self.inference_info(),
             "agent_count": len(self.agents.list()),
         }
+
+    def _rsi_state(self, args):
+        rsi = getattr(self, "rsi", None)
+        if rsi is None:
+            return {"text": "RSI 元层未启用"}
+        s = rsi.state()
+        return {"text": (
+            "RSI 代次：%d | 纯代码离线（无外部智能体/API/本地模型资源）\n"
+            "当前自改进训练策略：epochs=%s, lr=%s, weight_decay=%s, 门禁 train>=%s / holdout>=%s / base>=%s\n"
+            "自合成规则：%d 条 | 算子使用：%d 类 | 元改进记录：%d 次"
+        ) % (s["generation"], s["learner"]["epochs"], s["learner"]["lr"],
+             s["learner"]["weight_decay"], s["learner"]["gate_train"],
+             s["learner"]["gate_holdout"], s["learner"]["gate_base"],
+             s["composed_rules"], len(s["operators"]), s["history_count"])}
 
     def _system_health(self, args):
         learned_n = len(getattr(self.evolver, "skills", {}) or {})

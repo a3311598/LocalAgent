@@ -3173,7 +3173,15 @@ class SkillEvolver:
 
     # ---------- 在线增量训练 ----------
     def evolve_model(self, tool_label: str, train_texts: List[str],
-                     holdout_texts: List[str], persist_replay: bool = False) -> Dict[str, Any]:
+                     holdout_texts: List[str], persist_replay: bool = False,
+                     learner: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        lr_cfg = learner or {}
+        epochs = int(lr_cfg.get("epochs", 45))
+        lr = float(lr_cfg.get("lr", 0.002))
+        weight_decay = float(lr_cfg.get("weight_decay", 2e-3))
+        gate_train = float(lr_cfg.get("gate_train", 0.96))
+        gate_holdout = float(lr_cfg.get("gate_holdout", 0.6))
+        gate_base = float(lr_cfg.get("gate_base", 0.95))
         with self._lock:
             if persist_replay and train_texts:
                 merged = sorted(set(self.extra_replay.get(tool_label, [])) | set(train_texts))
@@ -3214,7 +3222,7 @@ class SkillEvolver:
             X_all = inf.tok.encode_batch([s["text"] for s in all_train])
             y_all = {k: np.array([l2i[k].get(s[k], 0) for s in all_train], dtype=np.int64) for k in labels}
 
-            net.fit(X_all, y_all, epochs=45, batch_size=32, lr=0.002, weight_decay=2e-3, verbose=False)
+            net.fit(X_all, y_all, epochs=epochs, batch_size=32, lr=lr, weight_decay=weight_decay, verbose=False)
 
             new_idx = labels["tool"].index(tool_label)
             pr_new = np.argmax(net.forward(inf.tok.encode_batch(train_texts))["tool"], axis=1)
@@ -3227,7 +3235,8 @@ class SkillEvolver:
             base_tool_acc_after = float(np.mean(np.argmax(net.forward(X_base)["tool"], axis=1) == y_base_tool))
 
             # 门禁：新技能学得会 + 留出句式有泛化 + 旧工具不退化超过阈值
-            gate_ok = (new_train_acc >= 0.96 and holdout_acc >= 0.6 and base_tool_acc_after >= 0.95)
+            gate_ok = (new_train_acc >= gate_train and holdout_acc >= gate_holdout
+                       and base_tool_acc_after >= gate_base)
             status = "committed" if gate_ok else "rolled_back_gate_failed"
             if gate_ok:
                 wpath = os.path.join(BASE, "model", "weights.npz")
@@ -3242,7 +3251,8 @@ class SkillEvolver:
 
             entry = {
                 "at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "tool": tool_label, "status": status, "epoch": 45, "lr": 0.002,
+                "tool": tool_label, "status": status, "epoch": epochs, "lr": lr,
+                "weight_decay": weight_decay, "rsi_generation": lr_cfg.get("rsi_generation"),
                 "train_samples_total": len(all_train), "replay_base": len(base_samples),
                 "replay_learned": len(replay_learned), "new_samples": len(new_samples),
                 "holdout_samples": len(holdout_texts),

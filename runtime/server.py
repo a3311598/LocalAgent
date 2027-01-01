@@ -23,6 +23,7 @@ from .agents import AgentRegistry  # noqa: E402
 from .inference import InferenceEngine  # noqa: E402
 from .evolve import EVO_LOG, HEALTH_TRAIN_TEMPLATES, SkillEvolver, public_pending  # noqa: E402
 from .loop import AgentLoop  # noqa: E402
+from .rsi import RecursiveSelfImprover  # noqa: E402
 from .sessions import SessionStore  # noqa: E402
 from .settings import Settings  # noqa: E402
 from .tools import ToolRegistry  # noqa: E402
@@ -46,6 +47,9 @@ class Runtime:
         self.evolver.register_into_tools()
         self.loop.evolver = self.evolver
         self.evolver.register_skill_samples_now("system_health", HEALTH_TRAIN_TEMPLATES)
+        self.rsi = RecursiveSelfImprover(self.evolver, self.tools, self.settings)
+        self.loop.rsi = self.rsi
+        self.tools.rsi = self.rsi
         self.approvals = self.loop.approvals
         self.bus = self.loop.bus
         self.evolver.bus = self.bus
@@ -81,6 +85,7 @@ class Runtime:
             "model": self.inference.info(),
             "tools_count": len(self.tools.tools),
             "learned_skills_count": len(self.evolver.skills),
+            "rsi_generation": self.rsi.meta["generation"],
             "agents_count": len(self.agents.list()),
             "sessions_count": len(self.sessions.list()),
             "ui": "/",
@@ -148,6 +153,8 @@ class Handler(BaseHTTPRequestHandler):
             logs = rt.evolver._load_json(EVO_LOG, [])
             return self._json({"skills": rt.evolver.list_skills(),
                                "evolutions": logs[-15:] if isinstance(logs, list) else []})
+        if path == "/v1/rsi":
+            return self._json(rt.rsi.state())
         if path == "/v1/agents":
             return self._json({"agents": rt.agents.list()})
         if path.startswith("/v1/agents/") and path.endswith("/config"):
@@ -245,6 +252,8 @@ class Handler(BaseHTTPRequestHandler):
             s = rt.settings.update(body)
             rt.bus.publish("settings", s)
             return self._json(s)
+        if path == "/v1/rsi/improve":
+            return self._json(rt.rsi.meta_improve())
         if path == "/v1/agents/discover":
             return self._json(rt.agents.discover(body.get("roots")))
         if path == "/v1/agents":

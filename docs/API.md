@@ -9,6 +9,7 @@
 | `POST /v1/chat` | `{message, session_id}` 对话/工具调用；若该会话有待澄清问题，自动按澄清回复处理（`clarify_reply: true` 亦可显式指定，可带 `preset_override`） |
 | `GET /v1/clarify?session_id=` | 查看该会话当前待澄清的问题（无则 `pending: null`） |
 | `GET /v1/skills` | 已学技能与最近增量训练记录 |
+| `GET /v1/rsi` · `POST /v1/rsi/improve` | 纯代码 RSI 元层状态（代次、自改进训练策略、自合成规则）与手动触发一轮元学习 |
 | `GET /v1/agents` · `POST /v1/agents/discover` | Agent 列表与发现 |
 | `GET /v1/agents/{id}/config` | 只读解析该 Agent 的真实可用模型与可调参数 |
 | `POST /v1/agents` · `POST /v1/agents/{id}/toggle` | 手动登记与启停 |
