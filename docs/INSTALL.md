@@ -1,6 +1,6 @@
 # 部署与安装指南
 
-LocalAgent 是一个纯本地运行的个人 Agent 运行时：自带从零训练的专用小模型（纯 NumPy，无 PyTorch / TensorFlow / 外部 API），Web GUI、命令行客户端与 HTTP/SSE 接口共享同一个本地服务。
+LocalAgent 是本地完全免费的开源智能体，自带 0.41 MB 的最小 LLM（纯 NumPy 手写，无 PyTorch / TensorFlow / 外部 API）。Web GUI、命令行客户端与 HTTP/SSE 接口共享同一个本地服务。
 
 **最快路径**：macOS 上下载/克隆本项目后双击 `run.command` 即可，首次启动会自动从零训练模型（约 5 秒）并打开浏览器，无需安装任何依赖。
 
