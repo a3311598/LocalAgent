@@ -33,6 +33,12 @@ _NO_ASK_RE = re.compile(
 _DONE_Q_RE = re.compile(
     r"好了吗|好了没有|写完了吗|写好了吗|完成了(吗|没有)?|做完了吗|做完没有|"
     r"生成好了吗|生成完了吗|怎么样了|进度")
+# 具体产物词：用户话里出现这些词时必须与产物名对得上，不能拿最近产物冒名顶替
+_CONCRETE_ART_WORDS = (
+    "贪吃蛇", "贪食蛇", "打砖块", "弹球", "砖块", "躲避", "跑酷", "射击", "打飞机",
+    "飞机大战", "太空射击", "snake", "breakout", "shooter", "插件", "网站", "网页",
+    "脚本", "GUI", "工具",
+)
 
 
 def _bigram_overlap(name: str, text: str) -> bool:
@@ -115,13 +121,19 @@ class SessionContextStore:
         return None
 
     def artifact_open(self, sid: str, text: str) -> Optional[Dict[str, Any]]:
-        """「打开一下游戏 / 运行那个贪吃蛇」→ 命中最近产物；不满足则 None。"""
+        """「打开一下游戏 / 运行那个贪吃蛇」→ 命中产物；名字对不上则 None（不冒名顶替）。"""
         art = self.state(sid).get("artifact")
         if not art:
             return None
         t = (text or "").strip()
         if not _OPEN_VERB_RE.search(t):
             return None
+        # 具体玩法/产物词（射击、贪吃蛇、插件……）必须与产物名对得上：
+        # 「打开一下射击游戏」不能把最近的打砖块产物冒名打开
+        for w in _CONCRETE_ART_WORDS:
+            if w in t and not (_bigram_overlap(w, art.get("name") or "")
+                               or _bigram_overlap(w, art.get("kind") or "")):
+                return None
         generic = bool(re.search(r"它|那个|刚才|刚生成|刚写|刚做|产物|游戏|网页|页面|插件|脚本", t))
         kw_hit = (_bigram_overlap(art.get("name"), t) or _bigram_overlap(art.get("kind"), t)
                   or any(_bigram_overlap(os.path.splitext(os.path.basename(f))[0], t)

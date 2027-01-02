@@ -53,6 +53,7 @@ GAME_TYPES = {
     "snake": ("贪吃蛇", "snake", "贪食蛇"),
     "breakout": ("打砖块", "弹球", "breakout", "砖块"),
     "dodge": ("躲避", "躲雨", "dodge", "跑酷"),
+    "shooter": ("射击", "打飞机", "飞机大战", "太空射击", "shooting", "shooter"),
 }
 # 域的展示名（用于技能训练模板、默认命名与产物 kind）
 DOMAIN_LABELS = {
@@ -396,12 +397,65 @@ def _game_dodge_code() -> str:
     )
 
 
+def _game_shooter_code() -> str:
+    return (
+        'const cv = document.getElementById("stage"), ctx = cv.getContext("2d");\n'
+        'let ship, bullets, enemies, score, best = 0, dead, raf, tick;\n'
+        'const scoreEl = document.getElementById("score"), bestEl = document.getElementById("best");\n'
+        'function reset() {\n'
+        '  ship = {x: cv.width / 2 - 14, w: 28, h: 16};\n'
+        '  bullets = []; enemies = []; score = 0; dead = false; tick = 0;\n'
+        '  scoreEl.textContent = 0; cancelAnimationFrame(raf); loop();\n'
+        '}\n'
+        'function loop() {\n'
+        '  ctx.fillStyle = "#1a1f26"; ctx.fillRect(0, 0, cv.width, cv.height);\n'
+        '  tick++;\n'
+        '  if (tick % 30 === 0 && !dead)\n'
+        '    enemies.push({x: Math.random() * (cv.width - 16), y: -14, s: 1.5 + Math.random() * 2});\n'
+        '  ctx.fillStyle = "#7ec8e0"; ctx.fillRect(ship.x, cv.height - 22, ship.w, ship.h);\n'
+        '  ctx.fillStyle = "#ffd866";\n'
+        '  for (const b of bullets) { b.y -= 7; ctx.fillRect(b.x - 2, b.y, 4, 10); }\n'
+        '  bullets = bullets.filter((b) => b.y > -10);\n'
+        '  ctx.fillStyle = "#f2635f";\n'
+        '  for (const en of enemies) {\n'
+        '    en.y += en.s; ctx.fillRect(en.x, en.y, 16, 12);\n'
+        '    if (en.y > cv.height - 24 && en.x + 16 > ship.x && en.x < ship.x + ship.w) dead = true;\n'
+        '    for (const b of bullets) {\n'
+        '      if (b.y < en.y + 12 && b.y > en.y - 8 && b.x > en.x - 4 && b.x < en.x + 20) {\n'
+        '        en.dead = true; b.y = -20; score += 10; scoreEl.textContent = score;\n'
+        '        if (score > best) { best = score; bestEl.textContent = best; }\n'
+        '      }\n'
+        '    }\n'
+        '  }\n'
+        '  enemies = enemies.filter((en) => !en.dead && en.y < cv.height);\n'
+        '  if (dead) {\n'
+        '    ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(0, 0, cv.width, cv.height);\n'
+        '    ctx.fillStyle = "#fff"; ctx.font = "22px system-ui"; ctx.textAlign = "center";\n'
+        '    ctx.fillText("击落得分 " + score, cv.width / 2, cv.height / 2);\n'
+        '    return;\n'
+        '  }\n'
+        '  raf = requestAnimationFrame(loop);\n'
+        '}\n'
+        'document.addEventListener("keydown", (e) => {\n'
+        '  if (e.key === "ArrowLeft") ship.x = Math.max(0, ship.x - 22);\n'
+        '  if (e.key === "ArrowRight") ship.x = Math.min(cv.width - ship.w, ship.x + 22);\n'
+        '  if (e.key === " " && !dead && tick % 2 === 0)\n'
+        '    bullets.push({x: ship.x + ship.w / 2, y: cv.height - 26});\n'
+        '  if (["ArrowLeft", "ArrowRight", " "].includes(e.key)) e.preventDefault();\n'
+        '});\n'
+        'document.getElementById("restart").addEventListener("click", reset);\n'
+        'reset();\n'
+    )
+
+
 def _build_game(slots: Dict[str, Any]) -> Dict[str, Any]:
     name = str(slots.get("name") or "网页小游戏").strip()
     feature = str(slots.get("feature") or "用键盘方向键操作，拿到更高分").strip()
     gtype = str(slots.get("game_type") or "snake")
-    code = {"snake": _game_snake_code, "breakout": _game_breakout_code, "dodge": _game_dodge_code}[gtype]()
-    kind = {"snake": "贪吃蛇小游戏", "breakout": "打砖块小游戏", "dodge": "躲避小游戏"}[gtype]
+    code = {"snake": _game_snake_code, "breakout": _game_breakout_code,
+            "dodge": _game_dodge_code, "shooter": _game_shooter_code}[gtype]()
+    kind = {"snake": "贪吃蛇小游戏", "breakout": "打砖块小游戏", "dodge": "躲避小游戏",
+            "shooter": "射击小游戏"}[gtype]
     html = (_GAME_SHELL
             .replace("__NAME__", name)
             .replace("__FEATURE__", feature)
@@ -599,12 +653,15 @@ class TaskAnalyzer:
         low = t.lower()
         if not t or len(t) > 200:
             return None
-        has_verb = any(v in low for v in CREATE_VERBS)
+        # 「保存到 rsi_output/breakout_demo」这类目录子句不参与玩法/领域关键词匹配，
+        # 否则目录名里的 breakout/snake 会被误当成玩法（曾导致射击游戏被做成打砖块）
+        low_kw = re.sub(r"(?:保存到|输出到|放在|目录[是为]?)\s*\S+", " ", low)
+        has_verb = any(v in low_kw for v in CREATE_VERBS)
         domain = None
         matched = ""
         for key, words in ARTIFACT_RULES:
             for w in words:
-                if w in low and len(w) >= len(matched):
+                if w in low_kw and len(w) >= len(matched):
                     domain, matched = key, w
         if not domain or not has_verb:
             return None
@@ -617,10 +674,10 @@ class TaskAnalyzer:
             m = re.search(r"(?:叫|名为|名称[是为]?)\s*([^\s，,。；;]{1,30})", t)
             if m:
                 slots["name"] = m.group(1).strip()
-        # 网页小游戏子类型（多种玩法各有独立模板）
+        # 网页小游戏子类型（多种玩法各有独立模板；用剔除目录子句后的 low_kw 匹配）
         if domain == "game":
             for gt, kws in GAME_TYPES.items():
-                if any(k in low for k in kws):
+                if any(k in low_kw for k in kws):
                     slots["game_type"] = gt
                     break
         if domain == "chrome_ext":
@@ -878,7 +935,8 @@ class RecursiveSelfImprover:
         label = DOMAIN_LABELS.get(domain, domain)
         _PHRASES = {
             "game": ["做一个网页小游戏", "帮我写一个贪吃蛇小游戏", "生成一个打砖块游戏",
-                     "开发一个躲避小游戏", "做个snake游戏", "写一个网页游戏"],
+                     "开发一个躲避小游戏", "做个snake游戏", "写一个网页游戏",
+                     "做一个射击网页游戏", "帮我写一个飞机大战游戏"],
             "chrome_ext": ["开发谷歌浏览器插件", "开发Chrome插件", "帮我写一个浏览器插件",
                            "生成一个Chrome扩展", "创建一个谷歌插件", "做个浏览器插件"],
             "website": ["帮我搭建一个网站", "生成一个静态网站", "做一个多页面官网",
@@ -902,7 +960,8 @@ class RecursiveSelfImprover:
             "blueprint_id": "rsi_composed_" + domain, "param_kind": "rsi_artifact",
             "default_args": {"domain": domain}, "test_args": [{"domain": domain}],
             "cache_ttl": 0,
-            "keywords": {"game": ["小游戏", "游戏", "贪吃蛇", "打砖块", "躲避", "snake", "tetris"],
+            "keywords": {"game": ["小游戏", "游戏", "贪吃蛇", "打砖块", "躲避", "射击",
+                                  "飞机大战", "snake", "tetris"],
                          "chrome_ext": ["插件", "扩展", "chrome", "浏览器"],
                          "website": ["网站", "官网", "站点", "主页"],
                          "gui_tool": ["gui", "桌面工具", "窗口", "图形界面"],

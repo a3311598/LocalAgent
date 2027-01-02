@@ -785,6 +785,9 @@ class AgentLoop:
         if tool == "rsi_build":
             return "RSI 自合成产物已写入 %s，共 %d 个文件：%s" % (
                 r["dir"], r["count"], "、".join(os.path.basename(x) for x in r["files"]))
+        if tool == "open_artifact":
+            nm = args.get("name") or os.path.basename(str(r.get("path") or "产物"))
+            return "已打开产物「%s」：%s" % (nm, r.get("path"))
         spec = self.tools.get(tool) or {}
         if spec.get("learned") and isinstance(r, dict) and "text" in r:
             ttl = int(spec.get("cache_ttl") or 0)

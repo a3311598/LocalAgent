@@ -37,6 +37,9 @@ CASES = [
      ["<canvas", "ArrowUp", "setInterval", "重新开始"], []),
     ("不要问我，直接帮我做一个打砖块网页游戏，保存到 rsi_output/dev_breakout", "小游戏", "index.html",
      ["<canvas", "ArrowLeft", "bricks"], []),
+    # 目录名故意含 breakout：验证「保存到 xxx」子句不会污染玩法判定（曾致射击被做成打砖块）
+    ("不要问我，直接帮我做一个射击网页游戏，保存到 rsi_output/dev_shooter", "射击", "index.html",
+     ["<canvas", "ArrowLeft", "ship", "bullets"], []),
     ("不要问我，直接帮我搭建一个个人网站，保存到 rsi_output/dev_site", "网站", "index.html",
      ["<nav", "css/style.css", "js/main.js"], ["about.html", "css/style.css", "js/main.js"]),
     ("不要问我，直接帮我开发一个GUI工具，功能是批量整理文件清单，保存到 rsi_output/dev_gui", "GUI", None,
@@ -55,7 +58,7 @@ def main() -> None:
 
     sess = api("/v1/sessions", "POST", {"title": "RSI 本地开发测试"})["id"]
     out_dir = None
-    for text, kind_kw, entry, must_have, extra_files in CASES:
+    for ci, (text, kind_kw, entry, must_have, extra_files) in enumerate(CASES):
         label = text.replace("不要问我，直接帮我", "")
         r = api("/v1/chat", "POST", {"message": text, "session_id": sess})
         check("%s：跳过追问直接进入审批（source=rsi）" % label,
@@ -96,18 +99,25 @@ def main() -> None:
         for extra in extra_files:
             check("%s：包含文件 %s" % (label, extra), os.path.isfile(os.path.join(d, extra)))
 
-    # 产物续聊：最后产物（脚本）的进度问答与 GUI 工具运行说明
+        # 第一个用例（贪吃蛇）紧跟产物打开续聊：最近产物就是贪吃蛇，
+        # 同时验证「打开一下射击游戏」不会冒名打开贪吃蛇（名字对不上要拒绝）
+        if ci == 0:
+            r = api("/v1/chat", "POST", {"message": "打开一下贪吃蛇游戏", "session_id": sess})
+            check("产物打开续聊：命中 open_artifact 审批",
+                  r.get("status") in ("pending_approval", "auto_approved")
+                  and (r.get("decision") or {}).get("tool") == "open_artifact",
+                  "status=%s tool=%s" % (r.get("status"), (r.get("decision") or {}).get("tool")))
+            if r.get("approval"):
+                api("/v1/approvals/" + r["approval"]["id"] + "/decide", "POST", {"approved": False})
+
+    # 最后产物（脚本）的进度问答；此时「打开一下贪吃蛇游戏」因名字与最近产物不符，
+    # 不应再命中产物打开（反冒名顶替护栏），应转交其它路径而非误开脚本
     r = api("/v1/chat", "POST", {"message": "好了没有", "session_id": sess})
     check("产物进度续聊：汇报最近产物", "已经生成好了" in (r.get("reply") or ""), (r.get("reply") or "")[:80])
-
-    # 贪吃蛇产物打开（回归：产物上下文续聊 + 审批）
     r = api("/v1/chat", "POST", {"message": "打开一下贪吃蛇游戏", "session_id": sess})
-    check("产物打开续聊：命中 open_artifact 审批",
-          r.get("status") in ("pending_approval", "auto_approved")
-          and (r.get("decision") or {}).get("tool") == "open_artifact",
-          "status=%s tool=%s" % (r.get("status"), (r.get("decision") or {}).get("tool")))
-    if r.get("approval"):
-        api("/v1/approvals/" + r["approval"]["id"] + "/decide", "POST", {"approved": False})
+    check("反冒名护栏：名字不符不冒名打开最近产物",
+          (r.get("decision") or {}).get("tool") != "open_artifact",
+          "tool=%s" % (r.get("decision") or {}).get("tool"))
 
     print("=== RSI 本地开发端到端测试全部通过（全程纯本地，未调用任何外部模型/API/智能体） ===")
 
