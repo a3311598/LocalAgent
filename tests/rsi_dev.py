@@ -48,6 +48,10 @@ CASES = [
      ["manifest_version"], ["popup.html", "popup.js"]),
     ("不要问我，直接帮我写一个python脚本小工具，保存到 rsi_output/dev_py", "脚本", None,
      ["#!/usr/bin/env python3"], []),
+    # 机制组合：点名模板库之外的玩法，但描述了机制 → 组合规则脚本 + 模拟验证后生成
+    ("不要问我，直接帮我做一个植物大战僵尸网页游戏，僵尸从右边走过来，植物自动发射子弹打僵尸，"
+     "僵尸碰到植物或走到最左边游戏结束，保存到 rsi_output/dev_pvz", "机制组合", "index.html",
+     ['"march"', '僵尸', '"toward"', '"left"'], []),
 ]
 
 
@@ -118,6 +122,35 @@ def main() -> None:
     check("反冒名护栏：名字不符不冒名打开最近产物",
           (r.get("decision") or {}).get("tool") != "open_artifact",
           "tool=%s" % (r.get("decision") or {}).get("tool"))
+
+    # 现场学习复用：植物大战僵尸的定义在上一用例已沉淀，这次不带机制描述也应本地直接命中
+    r = api("/v1/chat", "POST", {"message": "不要问我，直接帮我做一个植物大战僵尸网页游戏，保存到 rsi_output/dev_pvz2",
+                                 "session_id": sess})
+    check("现场学习复用：本地已学定义直接合成（不依赖描述）",
+          r.get("status") in ("pending_approval", "auto_approved")
+          and (r.get("decision") or {}).get("source") == "rsi",
+          "status=%s src=%s" % (r.get("status"), (r.get("decision") or {}).get("source")))
+    if r.get("approval"):
+        api("/v1/approvals/" + r["approval"]["id"] + "/decide", "POST", {"approved": True})
+        time.sleep(1.2)
+    msgs = api("/v1/sessions/" + sess + "/messages")["messages"]
+    check("现场学习复用：产物真实写入",
+          any("RSI 自合成产物已写入" in (m.get("content") or "") for m in msgs[-4:]),
+          "")
+
+    # 诚实拒绝：本地无定义 + 联网关闭 → 明说做不出来，不冒名顶替、不静默套模板
+    orig_web = api("/v1/settings").get("web_search_enabled", True)
+    api("/v1/settings", "POST", {"web_search_enabled": False})
+    try:
+        r = api("/v1/chat", "POST", {"message": "不要问我，直接帮我做一个英雄联盟网页游戏", "session_id": sess})
+        check("诚实拒绝：本地学不到且联网关闭时明说做不出来",
+              (r.get("decision") or {}).get("source") == "honest"
+              and "做不出来" in (r.get("reply") or ""),
+              "src=%s" % (r.get("decision") or {}).get("source"))
+        check("诚实拒绝：未生成任何产物",
+              r.get("approval") is None and "RSI 自合成产物已写入" not in (r.get("reply") or ""), "")
+    finally:
+        api("/v1/settings", "POST", {"web_search_enabled": bool(orig_web)})
 
     print("=== RSI 本地开发端到端测试全部通过（全程纯本地，未调用任何外部模型/API/智能体） ===")
 

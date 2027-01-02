@@ -1,16 +1,25 @@
 """LocalAgent 纯代码递归自我改进（RSI）元层。
 
-完全离线：不调用任何外部智能体、不发起任何网络请求、不加载 Ollama / Hermes
-等本地或云端模型。只用纯 Python 与自建 NumPy MLP 实现三层递归闭环：
+默认离线：不调用任何外部智能体、不加载 Ollama / Hermes 等本地或云端模型。
+唯一例外是「定义学习」：当用户点名了本地没有机制定义的玩法/产物，且设置里
+开启了联网检索时，会复用技能学习的同一只读检索通道（GET 公开搜索页、纯代码
+解析摘要）去查「它是什么、机制怎么定义」，学到的定义落盘沉淀，下次本地直接
+命中，不再联网。全程不调用任何模型与智能体。
 
-1. 技能/算子自合成：从任务描述解析领域与槽位，用纯代码组合器现场合成新产物规则，
-   以两组不同参数做反写死验证，通过后才注册为技能。
+三层递归闭环：
+
+1. 技能/算子自合成：从任务描述解析领域与槽位。游戏玩法不再来自固定模板，
+   而是通用规则引擎 + 机制组合器：把用户/网络定义里的玩法机制（行进、掉落、
+   追踪、射击、碰撞、到达、收集）组合成规则脚本，先经无头模拟器验证可玩性
+   （开局不败、实体生成、有射击必可命中），通过后才生成产物；以两组不同参数
+   做反写死验证，通过后才注册为技能。
 2. 需求访谈自生成：缺必要槽位时由领域模式自动构造澄清问题，而不是固定话术。
 3. 元学习自改进：在留出样本上以坐标搜索改进自己的增量训练超参（epochs / lr /
    weight_decay / 门禁阈值），达标才写回 data/rsi_meta.json 并递增代次；
    改进后的策略用于下一次技能合成与训练，形成递归改进。
 
-所有产物写入都经运行时审批队列，代码生成只来自白名单静态模板组合。
+所有产物写入都经运行时审批队列；机制组合器无法映射的玩法会诚实说明边界，
+绝不静默套用其它玩法冒名顶替。
 """
 from __future__ import annotations
 
@@ -55,6 +64,20 @@ GAME_TYPES = {
     "dodge": ("躲避", "躲雨", "dodge", "跑酷"),
     "shooter": ("射击", "打飞机", "飞机大战", "太空射击", "shooting", "shooter"),
 }
+
+# 从「XX网页游戏 / XX小游戏」中提取未知玩法名（用于诚实拒绝，避免静默套模板）
+_UNKNOWN_GAME_STRIP_RE = re.compile(
+    r"开发|制作|搭建|实现|生成|创建|帮我|帮忙|直接|请|一下|一个|一款|个|款"
+    r"|做个?|写个?|搞个?|来个?|网页|页面|canvas|html|我|的|做|写|搞|build|create|make|develop|write")
+
+
+def _unknown_game_name(low: str) -> str:
+    """「做一个植物大战僵尸网页游戏」→「植物大战僵尸」；泛指（做个网页小游戏）→「」。"""
+    for m in re.finditer(r"([a-z0-9\u4e00-\u9fa5]{2,16}?)(?:网页|canvas|html)?(?:小)?游戏", low):
+        seg = _UNKNOWN_GAME_STRIP_RE.sub("", m.group(1)).strip()
+        if len(seg) >= 2:
+            return seg
+    return ""
 # 域的展示名（用于技能训练模板、默认命名与产物 kind）
 DOMAIN_LABELS = {
     "game": "网页小游戏",
@@ -448,10 +471,328 @@ def _game_shooter_code() -> str:
     )
 
 
+# ---------- 通用规则引擎：玩法 = 机制组合（不依赖固定玩法模板） ----------
+# 玩法机制原语：敌人从右侧行进/从上方掉落/追踪、方向键移动、自动或按键射击、
+# 碰撞判定、到达判定、收集计分。规则脚本由机制组合器从定义文本纯代码解析生成，
+# 先经无头模拟器验证可玩性，再由下方引擎解释执行——产物是组合结果，不是固定图纸。
+
+_GAME_ENEMY_WORDS = ("僵尸", "敌人", "怪物", "敌机", "怪兽", "陨石", "障碍")
+_GAME_FIRE_RE = re.compile(r"发射|射击|子弹|炮|攻击|打僵尸|打怪|扫射|射手|炮台|机枪|投掷|火力")
+_GAME_AUTO_RE = re.compile(r"自动发射|自动射击|自动攻击|自动开火|炮塔|防御塔|植物发|射手")
+_GAME_RIGHT_RE = re.compile(r"右边|右侧|从右|右方|向左|右往左|走过来|走进|行进|进攻|入侵|家园|脑子|啃")
+_GAME_TOP_RE = re.compile(r"上面|上方|空中|掉落|落下|下落|飞下来|从上")
+_GAME_CHASE_RE = re.compile(r"追着|追击|追踪|追我|来追")
+_GAME_COLLECT_RE = re.compile(r"收集|金币|星星|阳光|水果|接住|吃")
+_GAME_MOVE_RE = re.compile(r"方向键|移动|操控|控制|上下左右|WASD")
+_GAME_REACH_RE = re.compile(r"最左|最右|防线|走到最|到达最|进屋|家里|家园|进门|漏掉|掉到底|到底部|脑子")
+
+
+def _compose_game_rules(text: str) -> Optional[Dict[str, Any]]:
+    """从定义文本（用户描述或网上资料）解析玩法机制，组合成规则脚本。
+    识别不出任何可组合机制时返回 None（诚实边界，绝不静默套模板）。"""
+    t = str(text or "")
+    enemy = next((w for w in _GAME_ENEMY_WORDS if w in t), None)
+    fire = bool(_GAME_FIRE_RE.search(t))
+    auto = bool(_GAME_AUTO_RE.search(t))
+    chase = bool(_GAME_CHASE_RE.search(t))
+    collect = bool(_GAME_COLLECT_RE.search(t))
+    movable = bool(_GAME_MOVE_RE.search(t)) or collect or chase
+    from_right = bool(enemy) and bool(_GAME_RIGHT_RE.search(t))
+    from_top = bool(enemy) and bool(_GAME_TOP_RE.search(t))
+    if enemy and not (from_right or from_top):
+        from_top = True  # 有敌人但没说方向：默认从上方来袭
+    if not enemy and not (collect and movable):
+        return None
+    notes = []
+    entities = []
+    if enemy:
+        entities.append({
+            "label": enemy, "color": "#f2635f", "every": 50,
+            "from": "right" if from_right else "top",
+            "move": "fall" if from_top else ("chase" if chase else "march"),
+            "dir": -1, "speed": 0.9 if from_right else 1.6,
+            "w": 18, "h": 24, "hp": 2, "score": 10,
+            "onPlayer": "gameover",
+            "onReach": ({"x": "left", "action": "gameover"}
+                        if from_right and _GAME_REACH_RE.search(t) else None),
+        })
+    if collect and movable:
+        entities.append({"label": "目标", "color": "#ffd866", "every": 70, "from": "top",
+                         "move": "fall", "dir": 1, "speed": 1.8, "w": 12, "h": 12, "hp": 1,
+                         "score": 5, "onPlayer": "collect", "onReach": None})
+    elif collect and not movable:
+        notes.append("收集类机制需要移动接取，静态模式下未实现")
+    if from_right and not _GAME_REACH_RE.search(t) and enemy:
+        notes.append("未指定失败边界，敌人漏过左边界不计负")
+    if not movable:
+        px, py, control = 24, 168, "none"
+    else:
+        px, py, control = 220, 300, "arrows"
+    fire_cfg = None
+    if fire and enemy:
+        if auto or not movable:
+            mode, every = "auto", 16
+        else:
+            mode, every = "key", 2
+        # 横向行进的敌人用瞄准射击（命中可验证、可玩性有保障），上方掉落用直线向上
+        fdir = "toward" if from_right else "up"
+        fire_cfg = {"mode": mode, "every": every, "key": " ", "speed": 9,
+                    "dir": fdir, "w": 12 if fdir != "up" else 4, "h": 4 if fdir != "up" else 12}
+    if not enemy and not (collect and movable):
+        return None
+    rules = {
+        "field": {"w": 480, "h": 360},
+        "player": {"x": px, "y": py, "w": 26, "h": 26, "speed": 22, "control": control,
+                   "color": "#7ee08c", "fire": fire_cfg},
+        "entities": entities,
+    }
+    rules["_notes"] = notes
+    return rules
+
+
+def _sim_rules(rules: Dict[str, Any]) -> Dict[str, Any]:
+    """无头模拟器：按引擎同语义跑 400 步，验证规则可玩（开局不败、实体生成、
+    有射击就能命中得分）。不达标抛 ValueError——产物生成前先证伪。"""
+    field = rules["field"]
+    P = rules["player"]
+    ents: list = []
+    bullets: list = []
+    score = 0
+    dead = False
+    enemies = [e for e in rules["entities"] if e["onPlayer"] != "collect"]
+    has_fire = bool(P.get("fire")) and bool(enemies)
+    spawned = kills = 0
+
+    def hit(ax, ay, aw, ah, bx, by, bw, bh):
+        # 碰撞加 6px 宽容（子弹与实体都有尺寸，中心擦过也算命中）
+        return ax - 6 < bx + bw and ax + aw + 6 > bx and ay - 6 < by + bh and ay + ah + 6 > by
+
+    def bullet_from(f):
+        if f["dir"] == "toward":
+            tgt = None
+            bd = 1e18
+            for o in ents:
+                if o["hp"] <= 0:
+                    continue
+                dx = o["x"] - P["x"]
+                dy = o["y"] - P["y"]
+                d = dx * dx + dy * dy
+                if d < bd:
+                    bd = d
+                    tgt = (dx, dy, d ** 0.5 or 1.0)
+            if tgt:
+                vx = f["speed"] * tgt[0] / tgt[2]
+                vy = f["speed"] * tgt[1] / tgt[2]
+            else:
+                vx, vy = f["speed"], 0.0
+            return {"x": P["x"] + P["w"], "y": P["y"] + P["h"] / 2 - f["h"] / 2,
+                    "vx": vx, "vy": vy, "w": f["w"], "h": f["h"]}
+        if f["dir"] == "right":
+            return {"x": P["x"] + P["w"], "y": P["y"] + P["h"] / 2 - f["h"] / 2,
+                    "vx": f["speed"], "vy": 0, "w": f["w"], "h": f["h"]}
+        return {"x": P["x"] + P["w"] / 2 - f["w"] / 2, "y": P["y"],
+                "vx": 0, "vy": -f["speed"], "w": f["w"], "h": f["h"]}
+
+    steps = 0
+    for tick in range(1, 401):
+        steps = tick
+        # 合格玩家模型：可移动的玩家会把准星跟到最近敌人（验证「玩家能打中」，而非随缘）
+        if P["control"] == "arrows" and ents:
+            tgt = min(ents, key=lambda o: (o["e"].get("onPlayer") == "collect", o["y"] + o["x"]))
+            dx = tgt["x"] - P["x"]
+            if abs(dx) > 2:
+                P["x"] += P["speed"] if dx > 0 else -P["speed"]
+                P["x"] = max(0, min(field["w"] - P["w"], P["x"]))
+        f = P.get("fire")
+        if f and tick % max(1, f["every"]) == 0:  # auto 常驻连发；key 模拟合格玩家持续按键
+            bullets.append(bullet_from(f))
+        for e in rules["entities"]:
+            if tick % e["every"] == 0:
+                spawned += 1
+                if e["from"] == "right":
+                    ents.append({"e": e, "x": field["w"] - e["w"],
+                                 "y": (tick * 7) % max(1, field["h"] - e["h"] - 8), "hp": e["hp"]})
+                else:
+                    ents.append({"e": e, "x": (tick * 11) % max(1, field["w"] - e["w"] - 8),
+                                 "y": -e["h"], "hp": e["hp"]})
+        for o in ents:
+            e = o["e"]
+            if e["move"] == "march":
+                o["x"] += (e.get("dir") or -1) * e["speed"]
+            elif e["move"] == "fall":
+                o["y"] += e["speed"]
+            else:
+                dx = P["x"] - o["x"]
+                dy = P["y"] - o["y"]
+                d = (dx * dx + dy * dy) ** 0.5 or 1.0
+                o["x"] += dx / d * e["speed"]
+                o["y"] += dy / d * e["speed"]
+        for b in bullets:
+            b["x"] += b["vx"]
+            b["y"] += b["vy"]
+        for b in bullets:
+            for o in ents:
+                if o["hp"] > 0 and not b.get("dead") and hit(
+                        b["x"], b["y"], b["w"], b["h"], o["x"], o["y"], o["e"]["w"], o["e"]["h"]):
+                    b["dead"] = True
+                    o["hp"] -= 1
+                    if o["hp"] <= 0:
+                        score += o["e"]["score"]
+                        kills += 1
+        ents = [o for o in ents if o["hp"] > 0 and o["x"] > -60 and o["y"] < field["h"] + 60]
+        bullets = [b for b in bullets if not b.get("dead")
+                   and -20 < b["x"] < field["w"] + 20 and -20 < b["y"] < field["h"] + 20]
+        for o in ents:
+            e = o["e"]
+            if e["onPlayer"] != "collect" and hit(P["x"], P["y"], P["w"], P["h"],
+                                                  o["x"], o["y"], e["w"], e["h"]):
+                dead = True
+            r = e.get("onReach")
+            if r and r.get("action") == "gameover" and r.get("x") == "left" and o["x"] <= 0:
+                dead = True
+        if tick == 3 and dead:
+            raise ValueError("规则模拟：开局即败")
+        if dead:
+            break
+    if spawned == 0:
+        raise ValueError("规则模拟：全程无实体生成，不可玩")
+    if has_fire and kills == 0 and not dead:
+        raise ValueError("规则模拟：有射击机制但 400 步内无法命中目标")
+    return {"steps": steps, "spawned": spawned, "kills": kills, "score": score, "ended": dead}
+
+
+_GAME_RULES_ENGINE_JS = (
+    'const R = __RULES__;\n'
+    'const cv = document.getElementById("stage"), ctx = cv.getContext("2d");\n'
+    'const W = R.field.w, H = R.field.h;\n'
+    'const P0 = JSON.parse(JSON.stringify(R.player));\n'
+    'let ents, bullets, score, best, dead, tick;\n'
+    'const scoreEl = document.getElementById("score"), bestEl = document.getElementById("best");\n'
+    'const keys = {};\n'
+    'function makeEnt(e) {\n'
+    '  if (e.from === "right") return {e: e, x: W - e.w, y: Math.random() * (H - e.h - 8) + 4, hp: e.hp};\n'
+    '  return {e: e, x: Math.random() * (W - e.w - 8) + 4, y: -e.h, hp: e.hp};\n'
+    '}\n'
+    'function fire() {\n'
+    '  const f = P0.fire;\n'
+    '  if (f.dir === "toward") {\n'
+    '    let tgt = null, bd = 1e18;\n'
+    '    for (const o of ents) {\n'
+    '      if (o.hp <= 0) continue;\n'
+    '      const dx = o.x - P0.x, dy = o.y - P0.y, d = Math.hypot(dx, dy) || 1;\n'
+    '      if (d < bd) { bd = d; tgt = {dx: dx, dy: dy, d: d}; }\n'
+    '    }\n'
+    '    let vx = f.speed, vy = 0;\n'
+    '    if (tgt) { vx = f.speed * tgt.dx / tgt.d; vy = f.speed * tgt.dy / tgt.d; }\n'
+    '    bullets.push({x: P0.x + P0.w, y: P0.y + P0.h / 2 - f.h / 2, vx: vx, vy: vy, w: f.w, h: f.h});\n'
+    '  } else if (f.dir === "right") {\n'
+    '    bullets.push({x: P0.x + P0.w, y: P0.y + P0.h / 2 - f.h / 2, vx: f.speed, vy: 0, w: f.w, h: f.h});\n'
+    '  } else {\n'
+    '    bullets.push({x: P0.x + P0.w / 2 - f.w / 2, y: P0.y, vx: 0, vy: -f.speed, w: f.w, h: f.h});\n'
+    '  }\n'
+    '}\n'
+    'function hitAABB(ax, ay, aw, ah, bx, by, bw, bh) {\n'
+    '  return ax - 6 < bx + bw && ax + aw + 6 > bx && ay - 6 < by + bh && ay + ah + 6 > by;\n'
+    '}\n'
+    'function reset() {\n'
+    '  ents = []; bullets = []; score = 0; best = 0; dead = false; tick = 0;\n'
+    '  R.player.x = P0.x; R.player.y = P0.y;\n'
+    '  scoreEl.textContent = 0; bestEl.textContent = 0;\n'
+    '  requestAnimationFrame(step);\n'
+    '}\n'
+    'function step() {\n'
+    '  const P = R.player;\n'
+    '  ctx.fillStyle = "#1a1f26"; ctx.fillRect(0, 0, W, H);\n'
+    '  if (!dead) {\n'
+    '    tick++;\n'
+    '    if (P.control === "arrows") {\n'
+    '      if (keys.ArrowLeft) P.x = Math.max(0, P.x - P.speed);\n'
+    '      if (keys.ArrowRight) P.x = Math.min(W - P.w, P.x + P.speed);\n'
+    '      if (keys.ArrowUp) P.y = Math.max(0, P.y - P.speed);\n'
+    '      if (keys.ArrowDown) P.y = Math.min(H - P.h, P.y + P.speed);\n'
+    '    }\n'
+    '    const f = P0.fire;\n'
+    '    if (f && (f.mode === "auto" ? tick % f.every === 0 : (keys[f.key] && tick % f.every === 0))) fire();\n'
+    '    for (const e of R.entities) if (tick % e.every === 0) ents.push(makeEnt(e));\n'
+    '    for (const o of ents) {\n'
+    '      const e = o.e;\n'
+    '      if (e.move === "march") o.x += (e.dir || -1) * e.speed;\n'
+    '      else if (e.move === "fall") o.y += e.speed;\n'
+    '      else {\n'
+    '        const dx = P.x - o.x, dy = P.y - o.y, d = Math.hypot(dx, dy) || 1;\n'
+    '        o.x += dx / d * e.speed; o.y += dy / d * e.speed;\n'
+    '      }\n'
+    '    }\n'
+    '    for (const b of bullets) { b.x += b.vx; b.y += b.vy; }\n'
+    '    for (const b of bullets) {\n'
+    '      for (const o of ents) {\n'
+    '        if (o.hp > 0 && !b.dead && hitAABB(b.x, b.y, b.w, b.h, o.x, o.y, o.e.w, o.e.h)) {\n'
+    '          b.dead = true; o.hp -= 1;\n'
+    '          if (o.hp <= 0) { score += o.e.score; if (score > best) { best = score; bestEl.textContent = best; } }\n'
+    '        }\n'
+    '      }\n'
+    '    }\n'
+    '    for (const o of ents) {\n'
+    '      const e = o.e;\n'
+    '      if (e.onPlayer !== "collect" && hitAABB(P.x, P.y, P.w, P.h, o.x, o.y, e.w, e.h)) dead = true;\n'
+    '      if (e.onPlayer === "collect" && hitAABB(P.x, P.y, P.w, P.h, o.x, o.y, e.w, e.h)) {\n'
+    '        o.hp = 0; score += e.score; if (score > best) { best = score; bestEl.textContent = best; }\n'
+    '      }\n'
+    '      if (o.hp > 0 && e.onReach && e.onReach.action === "gameover" &&\n'
+    '          e.onReach.x === "left" && o.x <= 0) dead = true;\n'
+    '    }\n'
+    '    ents = ents.filter(function (o) { return o.hp > 0 && o.x > -60 && o.y < H + 60 && o.x < W + 60; });\n'
+    '    bullets = bullets.filter(function (b) { return !b.dead && b.x > -20 && b.y > -20 && b.x < W + 20 && b.y < H + 20; });\n'
+    '    scoreEl.textContent = score;\n'
+    '  }\n'
+    '  ctx.fillStyle = P0.color; ctx.fillRect(R.player.x, R.player.y, P0.w, P0.h);\n'
+    '  ctx.fillStyle = "#ffd866";\n'
+    '  for (const b of bullets) ctx.fillRect(b.x, b.y, b.w, b.h);\n'
+    '  for (const o of ents) { ctx.fillStyle = o.e.color; ctx.fillRect(o.x, o.y, o.e.w, o.e.h); }\n'
+    '  if (dead) {\n'
+    '    ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(0, 0, W, H);\n'
+    '    ctx.fillStyle = "#fff"; ctx.font = "22px system-ui"; ctx.textAlign = "center";\n'
+    '    ctx.fillText("游戏结束，得分 " + score, W / 2, H / 2);\n'
+    '    return;\n'
+    '  }\n'
+    '  requestAnimationFrame(step);\n'
+    '}\n'
+    'document.addEventListener("keydown", function (e) {\n'
+    '  keys[e.key] = true;\n'
+    '  if (e.key.indexOf("Arrow") === 0 || e.key === " ") e.preventDefault();\n'
+    '});\n'
+    'document.addEventListener("keyup", function (e) { keys[e.key] = false; });\n'
+    'document.getElementById("restart").addEventListener("click", reset);\n'
+    'reset();\n'
+)
+
+
 def _build_game(slots: Dict[str, Any]) -> Dict[str, Any]:
     name = str(slots.get("name") or "网页小游戏").strip()
     feature = str(slots.get("feature") or "用键盘方向键操作，拿到更高分").strip()
     gtype = str(slots.get("game_type") or "snake")
+    if gtype == "rules":
+        # 机制组合路径：规则脚本先经无头模拟器验证，再由通用引擎解释执行
+        rules = slots.get("rule_set") or _compose_game_rules(str(slots.get("orig") or ""))
+        if not rules:
+            raise ValueError("机制不可组合：定义里没有可识别的玩法机制")
+        sim = _sim_rules(rules)
+        how = slots.get("rules_how") or "user_text"
+        how_txt = {"user_text": "机制来自你的描述", "local_learned": "机制来自本地已学定义",
+                   "web_learned": "机制来自联网学习的定义"}[how]
+        notes = "；".join(rules.get("_notes") or [])
+        feature_full = "%s｜%s｜模拟验证 %d 步：生成实体 %d、击中 %d%s" % (
+            feature, how_txt, sim["steps"], sim["spawned"], sim["kills"],
+            ("｜简化：" + notes) if notes else "")
+        html = (_GAME_SHELL
+                .replace("__NAME__", name)
+                .replace("__FEATURE__", feature_full)
+                .replace("__W__", str(rules["field"]["w"]))
+                .replace("__H__", str(rules["field"]["h"]))
+                .replace("__GAME__", _GAME_RULES_ENGINE_JS.replace(
+                    "__RULES__", json.dumps(rules, ensure_ascii=False, separators=(",", ":"))))
+                )
+        return {"files": {"index.html": html}, "entry": "index.html", "kind": "机制组合小游戏"}
     code = {"snake": _game_snake_code, "breakout": _game_breakout_code,
             "dodge": _game_dodge_code, "shooter": _game_shooter_code}[gtype]()
     kind = {"snake": "贪吃蛇小游戏", "breakout": "打砖块小游戏", "dodge": "躲避小游戏",
@@ -676,10 +1017,18 @@ class TaskAnalyzer:
                 slots["name"] = m.group(1).strip()
         # 网页小游戏子类型（多种玩法各有独立模板；用剔除目录子句后的 low_kw 匹配）
         if domain == "game":
+            matched_gt = None
             for gt, kws in GAME_TYPES.items():
                 if any(k in low_kw for k in kws):
                     slots["game_type"] = gt
+                    matched_gt = gt
                     break
+            # 没命中任何已知玩法时，检测用户是否点名了具体玩法（如「植物大战僵尸」）。
+            # 点名了但库里没有 → 标记 unknown_game，走诚实拒绝，绝不拿别的玩法冒名顶替。
+            if matched_gt is None:
+                ug = _unknown_game_name(low_kw)
+                if ug:
+                    slots["unknown_game"] = ug
         if domain == "chrome_ext":
             for et in EXT_TYPES:
                 kw = {"popup_tool": ("弹出", "popup", "面板"), "page_note": ("笔记", "备注"),
@@ -695,6 +1044,9 @@ class TaskAnalyzer:
         if m:
             slots["dir"] = m.group(1).strip()
         return slots
+
+
+GAME_DEFS_FILE = os.path.join(DATA_DIR, "game_defs.json")
 
 
 class RecursiveSelfImprover:
@@ -830,10 +1182,105 @@ class RecursiveSelfImprover:
                 return None
             return self._route_or_defaults(slots, sid, loop, text=text)
 
+    # ---------- 玩法定义解析：先确定「做的是什么、怎么定义」，本地学不到再上网学 ----------
+
+    def _load_game_defs(self) -> Dict[str, Any]:
+        try:
+            with open(GAME_DEFS_FILE, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+
+    def _save_game_def(self, key: str, rules: Dict[str, Any], how: str, src: str = "") -> None:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        defs = self._load_game_defs()
+        defs[key] = {"rules": rules, "how": how, "src": (src or "")[:400],
+                     "at": time.strftime("%Y-%m-%d %H:%M")}
+        with open(GAME_DEFS_FILE, "w", encoding="utf-8") as f:
+            json.dump(defs, f, ensure_ascii=False, indent=1)
+
+    def _resolve_game_def(self, slots: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str, str]:
+        """解析玩法机制定义。顺序：用户原话（含完整机制）→ 本地已学定义 → 联网学习 →
+        仅名称推断的贫瘠机制（如实标注）。返回 (规则脚本|None, 来源, 诚实说明)。
+        学到的定义落盘沉淀，下次本地直接命中，不再联网。"""
+        name = str(slots.get("unknown_game") or "")
+        orig = str(slots.get("orig") or "")
+
+        def rich(r):
+            # 可玩性门槛：必须有得分途径（射击敌人或收集目标），否则视为机制贫瘠，
+            # 不生成——做出「挂着名字但玩不出该玩法」的游戏同样是冒名顶替
+            return bool(r) and bool(r["player"].get("fire")
+                                    or any(e["onPlayer"] == "collect" for e in r["entities"]))
+
+        rules = _compose_game_rules(orig)
+        if rules and rich(rules):
+            self._save_game_def(name, rules, "user_text", orig)
+            return rules, "user_text", ""
+        # 本地已学定义优先；本地学不到才联网学
+        d = self._load_game_defs().get(name)
+        if d and d.get("rules") and rich(d["rules"]):
+            return d["rules"], "local_learned", "定义学于 %s" % d.get("at", "")
+        # 名称只能推出贫瘠机制（如只认出「僵尸」）→ 联网学完整定义
+        web_ok = bool(self.settings and self.settings.get().get("web_search_enabled", True))
+        web_rules = None
+        web_err = ""
+        if web_ok:
+            from .evolve import _op_web_search  # 与技能学习同一只读检索通道，纯代码解析
+            merged = ""
+            try:
+                # 一个问法学不全就换问法再学，把多组检索摘要合并后统一解析机制
+                for q in ("%s 游戏 玩法机制 规则" % name,
+                          "%s 怎么玩 规则 攻略" % name,
+                          "%s 百度百科 维基百科 玩法" % name,
+                          "%s 玩法详解 射手 子弹 目标" % name):
+                    try:
+                        merged += (_op_web_search({"query": q, "limit": 6}).get("text") or "") + "\n"
+                    except Exception as qe:
+                        web_err = str(qe)
+                    if rich(_compose_game_rules(merged)):
+                        break
+            except Exception as e:
+                web_err = str(e)
+            web_rules = _compose_game_rules(merged)
+        if web_rules and rich(web_rules):
+            self._save_game_def(name, web_rules, "web_learned", name)
+            return web_rules, "web_learned", ""
+        if not web_ok:
+            return None, "", ("联网检索已在设置中关闭，本地也没有「%s」的完整机制定义；"
+                              "开启联网检索我可以去查它的玩法规则，或直接在指令里描述机制" % name)
+        return None, "", ("网上查到了「%s」的资料，但解析出的机制不足以构成可玩的该类游戏"
+                          "（缺得分/核心玩法途径），我不会硬套别的玩法%s"
+                          ) % (name, ("（联网学习失败：%s）" % web_err) if web_err else "")
+
+    def _honest_unknown_game(self, sid: str, name: str, note: str) -> Dict[str, Any]:
+        msg = ("说实话：「%s」我暂时做不出来，也不会拿别的玩法冒名顶替。\n"
+               "%s\n"
+               "我能做的是「机制组合」：你描述玩法机制（谁怎么动、怎么打、怎么得分、怎么输），"
+               "我组合成规则脚本、模拟验证后生成真游戏；学过的定义会沉淀下来，下次本地直接命中。\n"
+               "可组合的机制原语：敌人从右侧行进/从上方掉落/追踪玩家、方向键移动、"
+               "自动或按键发射子弹、碰撞判定、到达判定（如走到最左边就输）、收集计分。\n"
+               "示例：「做一个植物大战僵尸网页游戏：僵尸从右边走过来，植物自动发射子弹，"
+               "僵尸碰到植物或走到最左边就结束」——这样我就能真做出来。"
+               ) % (name, ("· " + note) if note else "")
+        return {"status": "ok", "session_id": sid, "reply": msg,
+                "decision": {"intent": "chat", "tool": "none", "template": "none",
+                             "source": "honest"}}
+
     def _route_or_defaults(self, slots: Dict[str, Any], sid: Optional[str], loop=None,
                            text: str = "") -> Dict[str, Any]:
         """缺槽位时：会话开了「不要问我」→ 用内置默认值直接合成；否则逐项追问。"""
         domain = slots["domain"]
+        # 未知玩法：先确定「做的是什么、怎么定义」——用户描述 → 本地已学 → 联网学习；
+        # 都拿不到可验证的机制定义时诚实拒绝，绝不拿别的玩法冒名顶替
+        if domain == "game" and not slots.get("game_type") and slots.get("unknown_game"):
+            rules, how, note = self._resolve_game_def(slots)
+            if rules is None:
+                return self._honest_unknown_game(sid or "", slots["unknown_game"], note)
+            slots["game_type"] = "rules"
+            slots["rule_set"] = rules
+            slots["rules_how"] = how
+            slots.setdefault("name", slots["unknown_game"] + "网页游戏")
+            slots.setdefault("feature", "机制组合：按已识别的玩法机制生成")
         missing = self._missing_slots(domain, slots)
         if missing:
             no_ask = bool(loop is not None and getattr(loop, "sctx", None)
@@ -922,7 +1369,13 @@ class RecursiveSelfImprover:
                     "reply": "反写死验证未通过，未写入技能也未生成文件：%s" % e,
                     "decision": {"intent": "tool", "tool": "rsi_build", "template": "none",
                                  "source": "rsi_verify_failed"}}
-        out = BUILDERS[domain](slots)
+        try:
+            out = BUILDERS[domain](slots)
+        except Exception as e:
+            return {"status": "ok", "session_id": sid,
+                    "reply": "产物合成失败（未写入文件，未写入技能）：%s" % e,
+                    "decision": {"intent": "tool", "tool": "rsi_build", "template": "none",
+                                 "source": "rsi_build_failed"}}
         target_dir = _safe_dir(slots.get("dir") or DEFAULT_OUT_DIR)
         # 记录自合成算子
         op_key = domain + (":" + str(slots.get("ext_type")) if domain == "chrome_ext" else "")
