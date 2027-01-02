@@ -52,6 +52,9 @@ CASES = [
     ("不要问我，直接帮我做一个植物大战僵尸网页游戏，僵尸从右边走过来，植物自动发射子弹打僵尸，"
      "僵尸碰到植物或走到最左边游戏结束，保存到 rsi_output/dev_pvz", "机制组合", "index.html",
      ['"march"', '僵尸', '"toward"', '"left"'], []),
+    # 三消机制族：家族名即可命中机制族（曾因缺此机制族把消消乐做成掉落收集冒名——已修）
+    ("不要问我，直接帮我做一个消消乐三消小游戏，保存到 rsi_output/dev_match3", "三消", "index.html",
+     ['"mode":"match3"', "findRuns", "applyGravity"], []),
 ]
 
 
@@ -138,6 +141,20 @@ def main() -> None:
           any("RSI 自合成产物已写入" in (m.get("content") or "") for m in msgs[-4:]),
           "")
 
+    # 三消家族跨名字泛化：换个家族名（对对碰，本地无该名定义）→ 机制族直接命中，产物是真三消
+    r = api("/v1/chat", "POST", {"message": "不要问我，直接帮我做一个对对碰网页游戏，保存到 rsi_output/dev_match3b",
+                                 "session_id": sess})
+    check("三消家族泛化：对对碰直接合成（机制族命中，不靠名字沉淀）",
+          r.get("status") in ("pending_approval", "auto_approved")
+          and (r.get("decision") or {}).get("source") == "rsi",
+          "status=%s src=%s" % (r.get("status"), (r.get("decision") or {}).get("source")))
+    if r.get("approval"):
+        api("/v1/approvals/" + r["approval"]["id"] + "/decide", "POST", {"approved": True})
+        time.sleep(1.2)
+    p = os.path.join(OUT_ROOT or "rsi_output", "dev_match3b", "index.html")
+    check("三消家族泛化：产物为真三消引擎（网格交换消除，非掉落收集冒名）",
+          os.path.isfile(p) and '"mode":"match3"' in open(p, encoding="utf-8").read(), p)
+
     # 诚实拒绝：本地无定义 + 联网关闭 → 明说做不出来，不冒名顶替、不静默套模板
     orig_web = api("/v1/settings").get("web_search_enabled", True)
     api("/v1/settings", "POST", {"web_search_enabled": False})
@@ -149,6 +166,16 @@ def main() -> None:
               "src=%s" % (r.get("decision") or {}).get("source"))
         check("诚实拒绝：未生成任何产物",
               r.get("approval") is None and "RSI 自合成产物已写入" not in (r.get("reply") or ""), "")
+        # 家族门槛：俄罗斯方块已登记家族但核心机制（下落旋转满行消除）引擎没有 →
+        # 诚实拒绝并明说缺什么，绝不拿掉落/收集玩法挂名冒充（消消乐事故的同类防线）
+        r = api("/v1/chat", "POST", {"message": "不要问我，直接帮我做一个俄罗斯方块网页游戏", "session_id": sess})
+        reply = r.get("reply") or ""
+        check("家族门槛：俄罗斯方块核心机制缺失时诚实拒绝",
+              (r.get("decision") or {}).get("source") == "honest" and "做不出来" in reply
+              and ("冒充" in reply or "冒名" in reply) and "满行消除" in reply,
+              "src=%s" % (r.get("decision") or {}).get("source"))
+        check("家族门槛：未生成任何产物",
+              r.get("approval") is None and "RSI 自合成产物已写入" not in reply, "")
     finally:
         api("/v1/settings", "POST", {"web_search_enabled": bool(orig_web)})
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import threading
 import time
@@ -486,11 +487,66 @@ _GAME_COLLECT_RE = re.compile(r"收集|金币|星星|阳光|水果|接住|吃")
 _GAME_MOVE_RE = re.compile(r"方向键|移动|操控|控制|上下左右|WASD")
 _GAME_REACH_RE = re.compile(r"最左|最右|防线|走到最|到达最|进屋|家里|家园|进门|漏掉|掉到底|到底部|脑子")
 
+# ---------- 玩法家族：名字/资料属于某家族时，规则必须真实现该家族的核心机制 ----------
+# 这是反冒名的硬门槛：光凑出「有得分途径」但核心机制不符 = 挂名冒充，拒绝生成。
+# 家族按需扩充：每接入一个新机制族（引擎模式），就在这里登记家族关键词。
+_GAME_FAMILIES = (
+    {"family": "match3", "mode": "match3",
+     "re": re.compile(r"三消|消消乐|对对碰|消灭星星|宝石迷阵|连线消除"),
+     "desc": "网格 + 交换相邻 + 三连及以上消除 + 重力下落补充 + 连锁计分"},
+    # 俄罗斯方块：已登记家族但引擎尚未实现其核心机制（下落旋转满行消除）→
+    # 一律诚实拒绝并说明缺什么，绝不拿掉落/收集玩法挂名顶替
+    {"family": "tetris", "mode": "falling_pieces",
+     "re": re.compile(r"俄罗斯方块|tetris"),
+     "desc": "方块下落 + 旋转拼放 + 满行消除计分"},
+)
+
+
+def _game_family(text: str) -> Optional[Dict[str, Any]]:
+    t = str(text or "")
+    for fam in _GAME_FAMILIES:
+        if fam["re"].search(t):
+            return fam
+    return None
+
+
+def _compose_match3_rules(text: str) -> Optional[Dict[str, Any]]:
+    """三消机制族：8×8 网格、点击交换相邻、三连及以上消除、重力补充、连锁计分。
+    是新接入的机制原语族（引擎模式 match3），不是固定玩法图纸——网格规格、
+    颜色数、每块分值都来自定义文本可覆盖的规则参数。"""
+    fam = _game_family(text)
+    if not fam or fam["mode"] != "match3":
+        return None
+    t = str(text or "")
+    cell = 56
+    cols, rows = 8, 8
+    colors = 5
+    per = 10
+    m = re.search(r"(\d+)\s*[x×]\s*(\d+)", t)  # 定义里可指定网格规格（如 8x8）
+    if m:
+        cols, rows = max(4, min(10, int(m.group(1)))), max(4, min(10, int(m.group(2))))
+    m = re.search(r"(\d+)\s*种?(?:颜色|色)", t)
+    if m:
+        colors = max(3, min(6, int(m.group(1))))
+    m = re.search(r"每块\s*(\d+)\s*分|每个\s*(\d+)\s*分", t)
+    if m:
+        per = int(m.group(1) or m.group(2))
+    return {
+        "mode": "match3",
+        "field": {"w": cols * cell, "h": rows * cell},
+        "grid": {"cols": cols, "rows": rows, "cell": cell, "colors": colors,
+                 "score_per_tile": per},
+        "_notes": ["交换后不成三连则回退", "消除后上方补块并连锁结算", "无步数限制的休闲规则"],
+    }
+
 
 def _compose_game_rules(text: str) -> Optional[Dict[str, Any]]:
     """从定义文本（用户描述或网上资料）解析玩法机制，组合成规则脚本。
     识别不出任何可组合机制时返回 None（诚实边界，绝不静默套模板）。"""
     t = str(text or "")
+    m3 = _compose_match3_rules(t)
+    if m3:
+        return m3  # 命中三消机制族：走网格交换消除引擎，绝不退化为掉落收集冒名
     enemy = next((w for w in _GAME_ENEMY_WORDS if w in t), None)
     fire = bool(_GAME_FIRE_RE.search(t))
     auto = bool(_GAME_AUTO_RE.search(t))
@@ -553,6 +609,8 @@ def _compose_game_rules(text: str) -> Optional[Dict[str, Any]]:
 def _sim_rules(rules: Dict[str, Any]) -> Dict[str, Any]:
     """无头模拟器：按引擎同语义跑 400 步，验证规则可玩（开局不败、实体生成、
     有射击就能命中得分）。不达标抛 ValueError——产物生成前先证伪。"""
+    if rules.get("mode") == "match3":
+        return _sim_match3(rules)
     field = rules["field"]
     P = rules["player"]
     ents: list = []
@@ -661,6 +719,73 @@ def _sim_rules(rules: Dict[str, Any]) -> Dict[str, Any]:
     return {"steps": steps, "spawned": spawned, "kills": kills, "score": score, "ended": dead}
 
 
+def _sim_match3(rules: Dict[str, Any]) -> Dict[str, Any]:
+    """三消规则无头模拟：与 JS 引擎同语义。验证随机局面存在可行交换步、
+    试走一步后确实发生消除 → 重力补充 → 连锁结算并得分。不达标抛 ValueError。"""
+    g = rules["grid"]
+    cols, rows, ncol = g["cols"], g["rows"], g["colors"]
+    rnd = random.Random(20270102)
+
+    def runs(gd):
+        hits = set()
+        for r in range(rows):
+            for c in range(cols - 2):
+                v = gd[r][c]
+                if v >= 0 and gd[r][c + 1] == v and gd[r][c + 2] == v:
+                    k = c
+                    while k < cols and gd[r][k] == v:
+                        hits.add((r, k))
+                        k += 1
+        for c in range(cols):
+            for r in range(rows - 2):
+                v = gd[r][c]
+                if v >= 0 and gd[r + 1][c] == v and gd[r + 2][c] == v:
+                    k = r
+                    while k < rows and gd[k][c] == v:
+                        hits.add((k, c))
+                        k += 1
+        return hits
+
+    def swap_creates(gd, r1, c1, r2, c2):
+        gd[r1][c1], gd[r2][c2] = gd[r2][c2], gd[r1][c1]
+        ok = bool(runs(gd))
+        gd[r1][c1], gd[r2][c2] = gd[r2][c2], gd[r1][c1]
+        return ok
+
+    for _ in range(5):
+        gd = [[rnd.randrange(ncol) for _ in range(cols)] for _ in range(rows)]
+        moves = [(r, c, r, c + 1) for r in range(rows) for c in range(cols - 1)
+                 if swap_creates(gd, r, c, r, c + 1)]
+        moves += [(r, c, r + 1, c) for r in range(rows - 1) for c in range(cols)
+                  if swap_creates(gd, r, c, r + 1, c)]
+        if not moves:
+            continue
+        # 执行一个可行步，完整模拟连锁结算，验证核心机制真的能得分
+        gd2 = [row[:] for row in gd]
+        r1, c1, r2, c2 = moves[0]
+        gd2[r1][c1], gd2[r2][c2] = gd2[r2][c2], gd2[r1][c1]
+        cleared = cascades = 0
+        while True:
+            hits = runs(gd2)
+            if not hits:
+                break
+            cascades += 1
+            cleared += len(hits)
+            for (r, c) in hits:
+                gd2[r][c] = -1
+            for c in range(cols):  # 重力：非空下落、顶部补新块
+                col = [gd2[r][c] for r in range(rows) if gd2[r][c] >= 0]
+                pad = [rnd.randrange(ncol) for _ in range(rows - len(col))]
+                for r, v in enumerate(pad + col):
+                    gd2[r][c] = v
+        if cleared == 0:
+            raise ValueError("三消模拟：可行交换步执行后无消除，不可玩")
+        return {"steps": 400, "mode": "match3", "moves_valid": len(moves),
+                "cascades": cascades, "tiles_cleared": cleared,
+                "score": cleared * g.get("score_per_tile", 10)}
+    raise ValueError("三消模拟：连续 5 个随机局面均无可行交换步，不可玩")
+
+
 _GAME_RULES_ENGINE_JS = (
     'const R = __RULES__;\n'
     'const cv = document.getElementById("stage"), ctx = cv.getContext("2d");\n'
@@ -767,6 +892,148 @@ _GAME_RULES_ENGINE_JS = (
 )
 
 
+# ---------- 三消机制族引擎（mode: match3）：网格交换消除，规则参数来自规则脚本 ----------
+_MATCH3_ENGINE_JS = (
+    'const R = __RULES__;\n'
+    'const cv = document.getElementById("stage"), ctx = cv.getContext("2d");\n'
+    'const G = R.grid, COLS = G.cols, ROWS = G.rows, CELL = G.cell;\n'
+    'const COLORS = ["#f2635f", "#ffd866", "#7ee08c", "#6ea8fe", "#c792ea", "#ffab70"].slice(0, G.colors);\n'
+    'const scoreEl = document.getElementById("score"), bestEl = document.getElementById("best");\n'
+    'let grid, sel, score, best;\n'
+    'function newTile() { return Math.floor(Math.random() * COLORS.length); }\n'
+    'function fillGrid() {\n'
+    '  grid = [];\n'
+    '  for (let r = 0; r < ROWS; r++) {\n'
+    '    const row = [];\n'
+    '    for (let c = 0; c < COLS; c++) row.push(newTile());\n'
+    '    grid.push(row);\n'
+    '  }\n'
+    '}\n'
+    'function findRuns(g) {\n'
+    '  const hits = new Set();\n'
+    '  for (let r = 0; r < ROWS; r++)\n'
+    '    for (let c = 0; c < COLS - 2; c++) {\n'
+    '      const v = g[r][c];\n'
+    '      if (v >= 0 && g[r][c + 1] === v && g[r][c + 2] === v) {\n'
+    '        let k = c;\n'
+    '        while (k < COLS && g[r][k] === v) { hits.add(r + "," + k); k++; }\n'
+    '      }\n'
+    '    }\n'
+    '  for (let c = 0; c < COLS; c++)\n'
+    '    for (let r = 0; r < ROWS - 2; r++) {\n'
+    '      const v = g[r][c];\n'
+    '      if (v >= 0 && g[r + 1][c] === v && g[r + 2][c] === v) {\n'
+    '        let k = r;\n'
+    '        while (k < ROWS && g[k][c] === v) { hits.add(k + "," + c); k++; }\n'
+    '      }\n'
+    '    }\n'
+    '  return hits;\n'
+    '}\n'
+    'function applyGravity(g) {\n'
+    '  for (let c = 0; c < COLS; c++) {\n'
+    '    const col = [];\n'
+    '    for (let r = 0; r < ROWS; r++) if (g[r][c] >= 0) col.push(g[r][c]);\n'
+    '    while (col.length < ROWS) col.unshift(newTile());\n'
+    '    for (let r = 0; r < ROWS; r++) g[r][c] = col[r];\n'
+    '  }\n'
+    '}\n'
+    'function resolveBoard() {\n'
+    '  let cleared = 0;\n'
+    '  while (true) {\n'
+    '    const hits = findRuns(grid);\n'
+    '    if (!hits.size) break;\n'
+    '    hits.forEach(function (key) {\n'
+    '      const p = key.split(",");\n'
+    '      grid[+p[0]][+p[1]] = -1;\n'
+    '    });\n'
+    '    cleared += hits.size;\n'
+    '    applyGravity(grid);\n'
+    '  }\n'
+    '  return cleared;\n'
+    '}\n'
+    'function anyMove(g) {\n'
+    '  for (let r = 0; r < ROWS; r++)\n'
+    '    for (let c = 0; c < COLS; c++) {\n'
+    '      if (c + 1 < COLS) {\n'
+    '        const t = g[r][c]; g[r][c] = g[r][c + 1]; g[r][c + 1] = t;\n'
+    '        const ok = findRuns(g).size > 0;\n'
+    '        g[r][c + 1] = g[r][c]; g[r][c] = t;\n'
+    '        if (ok) return true;\n'
+    '      }\n'
+    '      if (r + 1 < ROWS) {\n'
+    '        const t = g[r][c]; g[r][c] = g[r + 1][c]; g[r + 1][c] = t;\n'
+    '        const ok = findRuns(g).size > 0;\n'
+    '        g[r + 1][c] = g[r][c]; g[r][c] = t;\n'
+    '        if (ok) return true;\n'
+    '      }\n'
+    '    }\n'
+    '  return false;\n'
+    '}\n'
+    'function addScore(n) {\n'
+    '  score += n;\n'
+    '  scoreEl.textContent = score;\n'
+    '  if (score > best) { best = score; bestEl.textContent = best; }\n'
+    '}\n'
+    'function draw() {\n'
+    '  ctx.fillStyle = "#1a1f26";\n'
+    '  ctx.fillRect(0, 0, cv.width, cv.height);\n'
+    '  for (let r = 0; r < ROWS; r++)\n'
+    '    for (let c = 0; c < COLS; c++) {\n'
+    '      const v = grid[r][c];\n'
+    '      if (v < 0) continue;\n'
+    '      ctx.fillStyle = COLORS[v];\n'
+    '      ctx.fillRect(c * CELL + 3, r * CELL + 3, CELL - 6, CELL - 6);\n'
+    '    }\n'
+    '  if (sel) {\n'
+    '    ctx.strokeStyle = "#ffffff";\n'
+    '    ctx.lineWidth = 3;\n'
+    '    ctx.strokeRect(sel.c * CELL + 2, sel.r * CELL + 2, CELL - 4, CELL - 4);\n'
+    '  }\n'
+    '}\n'
+    'function trySwap(a, b) {\n'
+    '  const t = grid[a.r][a.c];\n'
+    '  grid[a.r][a.c] = grid[b.r][b.c];\n'
+    '  grid[b.r][b.c] = t;\n'
+    '  if (!findRuns(grid).size) {\n'
+    '    grid[b.r][b.c] = grid[a.r][a.c];\n'
+    '    grid[a.r][a.c] = t;\n'
+    '    draw();\n'
+    '    return;\n'
+    '  }\n'
+    '  const cleared = resolveBoard();\n'
+    '  addScore(cleared * G.score_per_tile);\n'
+    '  let guard = 0;\n'
+    '  while (!anyMove(grid) && guard < 50) { fillGrid(); resolveBoard(); guard++; }\n'
+    '  draw();\n'
+    '}\n'
+    'function reset() {\n'
+    '  score = 0; best = 0; sel = null;\n'
+    '  let guard = 0;\n'
+    '  do { fillGrid(); guard++; } while ((findRuns(grid).size || !anyMove(grid)) && guard < 50);\n'
+    '  scoreEl.textContent = 0; bestEl.textContent = 0;\n'
+    '  draw();\n'
+    '}\n'
+    'cv.addEventListener("click", function (e) {\n'
+    '  const rect = cv.getBoundingClientRect();\n'
+    '  const c = Math.floor((e.clientX - rect.left) / CELL);\n'
+    '  const r = Math.floor((e.clientY - rect.top) / CELL);\n'
+    '  if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;\n'
+    '  if (!sel) { sel = {r: r, c: c}; draw(); return; }\n'
+    '  if (sel.r === r && sel.c === c) { sel = null; draw(); return; }\n'
+    '  if (Math.abs(sel.r - r) + Math.abs(sel.c - c) === 1) {\n'
+    '    const a = sel;\n'
+    '    sel = null;\n'
+    '    trySwap(a, {r: r, c: c});\n'
+    '  } else {\n'
+    '    sel = {r: r, c: c};\n'
+    '    draw();\n'
+    '  }\n'
+    '});\n'
+    'document.getElementById("restart").addEventListener("click", reset);\n'
+    'reset();\n'
+)
+
+
 def _build_game(slots: Dict[str, Any]) -> Dict[str, Any]:
     name = str(slots.get("name") or "网页小游戏").strip()
     feature = str(slots.get("feature") or "用键盘方向键操作，拿到更高分").strip()
@@ -781,18 +1048,29 @@ def _build_game(slots: Dict[str, Any]) -> Dict[str, Any]:
         how_txt = {"user_text": "机制来自你的描述", "local_learned": "机制来自本地已学定义",
                    "web_learned": "机制来自联网学习的定义"}[how]
         notes = "；".join(rules.get("_notes") or [])
-        feature_full = "%s｜%s｜模拟验证 %d 步：生成实体 %d、击中 %d%s" % (
-            feature, how_txt, sim["steps"], sim["spawned"], sim["kills"],
-            ("｜简化：" + notes) if notes else "")
+        if rules.get("mode") == "match3":
+            # 三消机制族：网格交换消除引擎
+            feature_full = ("%s｜%s｜模拟验证：局面存在 %d 个可行交换步，"
+                            "试走一步连锁 %d 次消除 %d 块、得分 %d%s") % (
+                feature, how_txt, sim["moves_valid"], sim["cascades"],
+                sim["tiles_cleared"], sim["score"], ("｜简化：" + notes) if notes else "")
+            engine_js = _MATCH3_ENGINE_JS
+            kind = "机制组合小游戏（三消机制族）"
+        else:
+            feature_full = "%s｜%s｜模拟验证 %d 步：生成实体 %d、击中 %d%s" % (
+                feature, how_txt, sim["steps"], sim["spawned"], sim["kills"],
+                ("｜简化：" + notes) if notes else "")
+            engine_js = _GAME_RULES_ENGINE_JS
+            kind = "机制组合小游戏"
         html = (_GAME_SHELL
                 .replace("__NAME__", name)
                 .replace("__FEATURE__", feature_full)
                 .replace("__W__", str(rules["field"]["w"]))
                 .replace("__H__", str(rules["field"]["h"]))
-                .replace("__GAME__", _GAME_RULES_ENGINE_JS.replace(
+                .replace("__GAME__", engine_js.replace(
                     "__RULES__", json.dumps(rules, ensure_ascii=False, separators=(",", ":"))))
                 )
-        return {"files": {"index.html": html}, "entry": "index.html", "kind": "机制组合小游戏"}
+        return {"files": {"index.html": html}, "entry": "index.html", "kind": kind}
     code = {"snake": _game_snake_code, "breakout": _game_breakout_code,
             "dodge": _game_dodge_code, "shooter": _game_shooter_code}[gtype]()
     kind = {"snake": "贪吃蛇小游戏", "breakout": "打砖块小游戏", "dodge": "躲避小游戏",
@@ -1205,12 +1483,23 @@ class RecursiveSelfImprover:
         学到的定义落盘沉淀，下次本地直接命中，不再联网。"""
         name = str(slots.get("unknown_game") or "")
         orig = str(slots.get("orig") or "")
+        # 家族判定：名字/原话属于某玩法家族时，规则必须真实现该家族核心机制。
+        # 光凑出得分途径但机制不符 = 挂名冒充，一律拒绝（反冒名硬门槛）。
+        fam = _game_family(name) or _game_family(orig)
 
         def rich(r):
+            if fam:
+                return bool(r) and r.get("mode") == fam["mode"]
             # 可玩性门槛：必须有得分途径（射击敌人或收集目标），否则视为机制贫瘠，
             # 不生成——做出「挂着名字但玩不出该玩法」的游戏同样是冒名顶替
             return bool(r) and bool(r["player"].get("fire")
                                     or any(e["onPlayer"] == "collect" for e in r["entities"]))
+
+        def fam_refuse():
+            if not fam:
+                return ""
+            return ("（「%s」的核心机制是%s；当前解析出的机制不符这个家族，"
+                    "我不会拿掉落收集之类的玩法挂名冒充）") % (name, fam["desc"])
 
         rules = _compose_game_rules(orig)
         if rules and rich(rules):
@@ -1247,10 +1536,12 @@ class RecursiveSelfImprover:
             return web_rules, "web_learned", ""
         if not web_ok:
             return None, "", ("联网检索已在设置中关闭，本地也没有「%s」的完整机制定义；"
-                              "开启联网检索我可以去查它的玩法规则，或直接在指令里描述机制" % name)
+                              "开启联网检索我可以去查它的玩法规则，或直接在指令里描述机制%s"
+                              ) % (name, fam_refuse())
         return None, "", ("网上查到了「%s」的资料，但解析出的机制不足以构成可玩的该类游戏"
-                          "（缺得分/核心玩法途径），我不会硬套别的玩法%s"
-                          ) % (name, ("（联网学习失败：%s）" % web_err) if web_err else "")
+                          "（缺得分/核心玩法途径），我不会硬套别的玩法%s%s"
+                          ) % (name, fam_refuse(),
+                               ("（联网学习失败：%s）" % web_err) if web_err else "")
 
     def _honest_unknown_game(self, sid: str, name: str, note: str) -> Dict[str, Any]:
         msg = ("说实话：「%s」我暂时做不出来，也不会拿别的玩法冒名顶替。\n"
@@ -1258,7 +1549,8 @@ class RecursiveSelfImprover:
                "我能做的是「机制组合」：你描述玩法机制（谁怎么动、怎么打、怎么得分、怎么输），"
                "我组合成规则脚本、模拟验证后生成真游戏；学过的定义会沉淀下来，下次本地直接命中。\n"
                "可组合的机制原语：敌人从右侧行进/从上方掉落/追踪玩家、方向键移动、"
-               "自动或按键发射子弹、碰撞判定、到达判定（如走到最左边就输）、收集计分。\n"
+               "自动或按键发射子弹、碰撞判定、到达判定（如走到最左边就输）、收集计分、"
+               "网格交换消除（三消类：点击交换相邻、三连及以上消除、重力补充、连锁计分）。\n"
                "示例：「做一个植物大战僵尸网页游戏：僵尸从右边走过来，植物自动发射子弹，"
                "僵尸碰到植物或走到最左边就结束」——这样我就能真做出来。"
                ) % (name, ("· " + note) if note else "")

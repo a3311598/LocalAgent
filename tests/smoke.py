@@ -398,18 +398,23 @@ def main():
           and "LocalAgent" in (r.get("reply") or ""))
 
     # ---------- 现场示教：任意文本规则（示例归纳） ----------
+    # 技能名带时间后缀：示教技能会沉淀落盘，固定名会导致重复运行测试时「已存在同名技能」
     clear_pending(sess)
-    r = api("/v1/chat", "POST", {"message": "学习「欢迎语」：北京 => 北京欢迎你；上海 => 上海欢迎你", "session_id": sess})
+    tname = "欢迎语%d" % int(time.time() % 100000)
+    r = api("/v1/chat", "POST", {"message": "学习「%s」：北京 => 北京欢迎你；上海 => 上海欢迎你" % tname,
+                                 "session_id": sess})
     check("示例示教学会文本模板",
           "已现场学会文本模板技能" in (r.get("reply") or "") and "按模板泛化" in (r.get("reply") or ""),
           (r.get("decision") or {}).get("source"))
-    r = api("/v1/chat", "POST", {"message": "用欢迎语处理广州", "session_id": sess})
+    r = api("/v1/chat", "POST", {"message": "用%s处理广州" % tname, "session_id": sess})
     check("未见输入按学到的模板泛化", "广州欢迎你" in (r.get("reply") or ""), (r.get("reply") or "")[:40])
 
     # ---------- 现场示教：任意公开 JSON 接口 ----------
     clear_pending(sess)
+    iname = "查回声%d" % int(time.time() % 100000)
     r = api("/v1/chat", "POST",
-            {"message": "教学接口「查回声」：问法 查一下{q}的回声 | 接口 https://httpbin.org/get?q={q} | 字段 args.q",
+            {"message": "教学接口「%s」：问法 查一下{q}的回声 | 接口 https://httpbin.org/get?q={q} | 字段 args.q"
+                        % iname,
              "session_id": sess})
     check("接口教学学会任意 HTTP JSON 技能", "已现场学会数据接口技能" in (r.get("reply") or ""), (r.get("reply") or "")[:50])
     r = api("/v1/chat", "POST", {"message": "查一下hello123的回声", "session_id": sess})

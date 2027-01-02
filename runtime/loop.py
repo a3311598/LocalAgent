@@ -342,6 +342,13 @@ class AgentLoop:
                     and self._weak_tool_question(tool_name, user_text, spec)):
                 decision.update({"intent": "chat", "tool": "none", "template": "unknown", "source": "honest"})
                 return self._assistant_wrap(sid, self._honest_reply(sid, user_text), decision)
+            # 联网关闭时，依赖外网的已学技能（检索/解释/HTTP 数据）不执行、不吃缓存，
+            # 如实转诚实回复——避免拿陈旧或不相干的联网资料冒充答案
+            if (spec.get("learned")
+                    and not self.settings.get().get("web_search_enabled", True)
+                    and self._tool_needs_web(tool_name, spec)):
+                decision.update({"intent": "chat", "tool": "none", "template": "unknown", "source": "honest"})
+                return self._assistant_wrap(sid, self._honest_reply(sid, user_text), decision)
             known = self.tools.agents.list()
             if spec.get("learned") and self.evolver is not None:
                 if follow_args is not None:
@@ -469,6 +476,21 @@ class AgentLoop:
         if spec.get("learned"):
             kws += [str(k) for k in (spec.get("keywords") or [])]
         return [k.lower() for k in kws]
+
+    # 依赖联网检索/解释的技能管线操作符：联网检索关闭时这些已学技能无法正常工作，
+    # 不应再抢答（哪怕有陈旧缓存），否则等于拿不相干资料冒充答案。
+    # 注意不含 http_json：天气/空气质量等结构化公共数据接口不属于「联网检索」，
+    # 不受 web_search_enabled 开关管辖，不能被此护栏误伤。
+    _WEB_PIPELINE_OPS = frozenset({"web_search", "web_explain"})
+
+    def _tool_needs_web(self, tool_name: str, spec: Dict[str, Any]) -> bool:
+        if not spec.get("learned") or self.evolver is None:
+            return False
+        ev_spec = (self.evolver.skills.get(tool_name) or {})
+        for st in (ev_spec.get("pipeline") or []):
+            if st.get("op") in self._WEB_PIPELINE_OPS:
+                return True
+        return False
 
     def _weak_tool_question(self, tool_name: str, user_text: str, spec: Dict[str, Any]) -> bool:
         """问句但完全不含目标工具领域关键词 → 视为模型误选工具，不强行执行。"""

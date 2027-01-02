@@ -318,8 +318,15 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/v1/approvals/") and path.endswith("/decide"):
             aid = path.split("/")[3]
             ap = rt.approvals.decide(aid, bool(body.get("approved")))
-            return self._json(ap or {"error": "approval not found or already decided"},
-                              200 if ap else 404)
+            if ap is None:
+                # 幂等：已决定（含自动审批已执行）的审批再次 decide 返回当前状态，不重复执行
+                cur = rt.approvals.get(aid)
+                if cur is not None:
+                    pub = dict(rt.approvals.public(cur))
+                    pub["already_decided"] = True
+                    return self._json(pub)
+                return self._json({"error": "approval not found"}, 404)
+            return self._json(ap)
         return self._json({"error": "not found", "path": path}, 404)
 
     def do_DELETE(self):
